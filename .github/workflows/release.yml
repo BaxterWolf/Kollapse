@@ -68,9 +68,49 @@ jobs:
           name: windows
           path: Kollapse-Windows.zip
 
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04   # the oldest glibc GitHub offers: the binaries run on anything newer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libdbus-1-dev
+      - name: Build
+        run: |
+          gcc --version | head -1
+          make all -j4 VERSION=${{ needs.version.outputs.version }}
+          ./kollapse --version
+      - name: Check libraries
+        run: |
+          # only libraries every desktop Linux has; audio libraries are loaded at run time
+          bad=0
+          for f in kollapse kollapsew; do
+            [ -x "$f" ] || { echo "::error::$f wasn't built"; bad=1; continue; }
+            libs=$(objdump -p "$f" | sed -n 's/^ *NEEDED *//p' | sort -u)
+            echo "$f: $(echo $libs), needs $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+            for l in $libs; do
+              case "$l" in
+                libc.so.6|libm.so.6|libpthread.so.0|libdl.so.2|libdbus-1.so.3|libX11.so.6) ;;
+                *) echo "::error::$f needs $l"; bad=1 ;;
+              esac
+            done
+          done
+          exit $bad
+      - name: Package
+        run: |
+          mkdir -p out/Kollapse
+          cp kollapse kollapsew README.md LICENSE out/Kollapse/
+          tar -C out -czf Kollapse-Linux-x86_64.tar.gz Kollapse
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: Kollapse-Linux-x86_64.tar.gz
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [version, windows]
+    needs: [version, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -83,12 +123,13 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: |
-          sha256sum Kollapse-Windows.zip | tee SHA256SUMS
+          sha256sum Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz | tee SHA256SUMS
           { echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             Kollapse-Windows.zip
+            Kollapse-Linux-x86_64.tar.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,6 +145,7 @@ jobs:
             echo "Verify a download with the [GitHub CLI](https://cli.github.com):"
             echo '```'
             echo "gh attestation verify Kollapse-Windows.zip --repo $GITHUB_REPOSITORY"
+            echo "gh attestation verify Kollapse-Linux-x86_64.tar.gz --repo $GITHUB_REPOSITORY"
             echo '```'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" Kollapse-Windows.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Kollapse ${{ needs.version.outputs.version }}" --generate-notes --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Kollapse ${{ needs.version.outputs.version }}" --generate-notes --notes-file notes.md

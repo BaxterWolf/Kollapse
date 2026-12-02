@@ -101,7 +101,7 @@ folder. Settings are stored in `%APPDATA%\kollapse.ini`.
 
 ## Install
 
-Download `Kollapse-Windows.zip` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
+Windows: download `Kollapse-Windows.zip` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
 (or build from source, see below), unzip it, and run in the folder containing the `.exe` files:
 
 ```powershell
@@ -117,11 +117,15 @@ Click **More info**, then **Run anyway**.
 ### Verifying a download
 
 Releases are built by GitHub Actions from the tagged source, not on anyone's PC. Each release lists
-the SHA-256 hash of its zip, and GitHub records where the zip was built. To check that a download
+the SHA-256 hash of each download, and GitHub records where it was built. To check that a download
 came from this repository's workflow, use the [GitHub CLI](https://cli.github.com):
 
 ```powershell
 gh attestation verify Kollapse-Windows.zip --repo BaxterWolf/Kollapse
+```
+
+```bash
+gh attestation verify Kollapse-Linux-x86_64.tar.gz --repo BaxterWolf/Kollapse
 ```
 
 ### Usage
@@ -138,13 +142,26 @@ gh attestation verify Kollapse-Windows.zip --repo BaxterWolf/Kollapse
 
 ### Linux
 
-There are no Linux releases yet; build from source. `kollapse` is the terminal player and `kollapsew` the window version (X11, so it also runs under
+Download `Kollapse-Linux-x86_64.tar.gz` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest),
+unpack it, and copy the two programs to `~/.local/bin`:
+
+```bash
+tar -xzf Kollapse-Linux-x86_64.tar.gz
+install -Dm755 -t ~/.local/bin Kollapse/kollapse Kollapse/kollapsew
+```
+
+It runs on 64-bit x86 distributions with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and
+later, Arch). Most distributions put `~/.local/bin` on the PATH once it exists; open a new terminal
+after installing.
+
+`kollapse` is the terminal player and `kollapsew` the window version (X11, so it also runs under
 XWayland). Media keys work over MPRIS, so desktop media keys, panel players and `playerctl` control
 Kollapse. Audio goes through PulseAudio, PipeWire or ALSA, whichever is running. Modland downloads use
 the `curl` program.
 
-The window version needs `libx11-dev` and media keys need `libdbus-1-dev` (package names on Debian and
-Ubuntu). Without them `make` builds the terminal player alone, without media keys.
+To build from source instead, the window version needs `libx11-dev` and media keys need
+`libdbus-1-dev` (package names on Debian and Ubuntu). Without them `make` builds the terminal player
+alone, without media keys.
 
 ```bash
 sudo apt install libx11-dev libdbus-1-dev
