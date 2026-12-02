@@ -357,6 +357,8 @@ static void draw_page(void)
     }
 }
 
+static int ov_on, ov_x, ov_y, ov_w, ov_h;   /* the overlay box as last drawn, in cells */
+
 static void draw_overlay(void)
 {
     int n, sel; const char *title;
@@ -368,6 +370,7 @@ static void draw_overlay(void)
     w += 4;
     if (w > W - 2) w = W - 2;
     int h = n + 2, x0 = (W - w) / 2, y0 = (H - h) / 2;
+    ov_on = 1; ov_x = x0; ov_y = y0; ov_w = w; ov_h = h;
     box(x0, y0, x0 + w, y0 + h, C_DESK);
     for (int x = x0; x < x0 + w; x++) { put(x, y0, 0x2550, C_LIGHT, C_DESK); put(x, y0 + h - 1, 0x2550, C_LIGHT, C_DESK); }
     for (int y = y0; y < y0 + h; y++) { put(x0, y, 0x2551, C_LIGHT, C_DESK); put(x0 + w - 1, y, 0x2551, C_LIGHT, C_DESK); }
@@ -377,7 +380,7 @@ static void draw_overlay(void)
     str(x0 + (w - (int)strlen(t)) / 2, y0, t, C_TEXT, x0 + w);
     for (int i = 0; i < n; i++) {
         if (i == sel) box(x0 + 1, y0 + 1 + i, x0 + w - 1, y0 + 2 + i, C_SEL);
-        str(x0 + 2, y0 + 1 + i, lines[i], lines[i][0] == '-' ? C_FX : lines[i][0] == ' ' ? C_DIM : C_TEXT, x0 + w - 1);
+        str(x0 + 2, y0 + 1 + i, lines[i], lines[i][0] == '-' ? C_FX : lines[i][0] == ' ' && sel != OV_PLAIN ? C_DIM : C_TEXT, x0 + w - 1);
     }
 }
 
@@ -388,24 +391,29 @@ static void rclick(int mx, int my)
         if (mx >= chit[h].x0 && mx < chit[h].x1 && my >= chit[h].y0 && my < chit[h].y1) { core_solo(chit[h].ch); return; }
 }
 
-/* left click at cell (mx,my), against what the last render() drew */
-static void click(int mx, int my)
+/* left click at cell (mx,my), against what the last render() drew; 1 to quit */
+static int click(int mx, int my)
 {
+    if (ov_on) {
+        int in = mx >= ov_x && mx < ov_x + ov_w && my >= ov_y && my < ov_y + ov_h, r = my - ov_y - 1;
+        return core_overlay_click(!in ? -1 : r >= 0 && r < ov_h - 2 ? r : -2);
+    }
     for (int h = 0; h < nchit; h++)
-        if (mx >= chit[h].x0 && mx < chit[h].x1 && my >= chit[h].y0 && my < chit[h].y1) { core_toggle_mute(chit[h].ch); return; }
+        if (mx >= chit[h].x0 && mx < chit[h].x1 && my >= chit[h].y0 && my < chit[h].y1) { core_toggle_mute(chit[h].ch); return 0; }
     for (int h = 0; h < nhot; h++)
         if (mx >= hot[h].x0 && mx < hot[h].x1 && my >= hot[h].y0 && my < hot[h].y1) {
             if (hot[h].list) core_click_list(hot[h].list, my - hot[h].y0, hot[h].rows);
             else core_action(hot[h].id);
-            return;
+            return 0;
         }
+    return 0;
 }
 
 static int is_header(const widget_t *w) { return w->type == W_LOGO || (w->type == W_LABEL && (w->id == F_FILES_HDR || w->id == F_INSTR_HDR)); }
 
 static void render(void)
 {
-    nhot = nchit = 0;
+    nhot = nchit = ov_on = 0;
     box(0, 0, W, H, C_DESK);
     for (int i = 0; i < layout_count; i++)
         if (!is_header(&layout[i])) draw_widget(&layout[i]);
@@ -715,10 +723,10 @@ int main(int argc, char **argv)
         term_event e;
         for (int wait = spent < 33 ? 33 - (int)spent : 1; term_poll(wait, &e) != TE_NONE; wait = 0) {
             if (e.type == TE_KEY) { if (core_key(e.key)) { quit = 1; break; } }   /* Ctrl+C: copy in the editor, quit elsewhere */
-            else if (!sixel) { if (e.type == TE_CLICK) click(e.x, e.y); else rclick(e.x, e.y); }
+            else if (!sixel) { if (e.type == TE_CLICK) { if (click(e.x, e.y)) { quit = 1; break; } } else rclick(e.x, e.y); }
             else if (iw > 0 && ih > 0) {                   /* cell centre -> framebuffer pixel */
                 int px = ((e.x - sx_col) * cell_w + cell_w / 2 - ix) * SCREEN_W / iw, py = ((e.y - sx_row) * cell_h + cell_h / 2 - iy) * SCREEN_H / ih;
-                if (e.type == TE_CLICK) fb_click(px, py); else fb_click_solo(px, py);
+                if (e.type == TE_CLICK) { if (fb_click(px, py)) { quit = 1; break; } } else fb_click_solo(px, py);
             }
         }
     }

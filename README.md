@@ -68,7 +68,27 @@ The editor also provides:
 - volume and panning envelopes, keymaps, auto-vibrato
 - a song page for the order list, pattern length, channel count, BPM and speed
 
-`Ctrl+S` saves the song as `<name>-kollapse.xm` next to the original file, which is never overwritten.
+### Saving
+
+`Ctrl+S` saves the song next to the original file, which is never overwritten, as `<name>-kollapse` in
+the song's own format: XM, S3M, IT or MOD. Other formats are saved as XM. `Ctrl+N` starts a new XM song;
+the menu also starts a new S3M, IT or 4-channel MOD song.
+
+Each of the four formats has its own writer, and a song stays in its format through every edit, undo and
+autosave. Everything you haven't changed is written back exactly as it was in the original file: sample
+rates, Amiga periods, effects, instrument settings, channel setup. A song saved without edits plays the
+same as the original, in Kollapse and in other trackers.
+
+The menu's Save as XM / S3M / IT / MOD converts between them:
+
+- Moving to a format that holds more (MOD to XM, IT or S3M; S3M to IT; XM to IT) keeps the notes,
+  samples and envelopes. A few effects behave differently between formats, so the result can sound
+  slightly different.
+- Moving to a format that holds less loses what it can't store: S3M has no envelopes and one sample per
+  instrument; MOD also has no volume column, 8-bit samples only, 31 samples and 64-row patterns. XM has
+  no channel panning, note cuts or IT's NNA and filters. Any save lists what was left out in the status
+  line.
+
 `Ctrl+E` exports a WAV file. Unsaved changes are autosaved every minute.
 
 ## Settings
@@ -84,7 +104,7 @@ folder. Settings are stored in `%APPDATA%\kollapse.ini`.
 Download `Kollapse-Windows.zip` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
 (or build from source, see below), unzip it, and run in the folder containing the `.exe` files:
 
-```
+```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
@@ -100,21 +120,21 @@ Releases are built by GitHub Actions from the tagged source, not on anyone's PC.
 the SHA-256 hash of its zip, and GitHub records where the zip was built. To check that a download
 came from this repository's workflow, use the [GitHub CLI](https://cli.github.com):
 
-```
+```powershell
 gh attestation verify Kollapse-Windows.zip --repo BaxterWolf/Kollapse
 ```
 
-Usage:
+### Usage
 
-```
-kollapse              the tracks in this folder
-kollapse <folder>     the tracks in that folder
-kollapse song.xm      play one track
-kollapse pack.zip     open a zip of modules
-kollapse -l           go back to the last folder
-kollapse --text       text characters instead of pixel graphics
-kollapse --version    which version this is
-```
+| Command | |
+|---|---|
+| `kollapse` | the tracks in this folder |
+| `kollapse <folder>` | the tracks in that folder |
+| `kollapse song.xm` | play one track |
+| `kollapse pack.zip` | open a zip of modules |
+| `kollapse -l` | go back to the last folder |
+| `kollapse --text` | text characters instead of pixel graphics |
+| `kollapse --version` | which version this is |
 
 ### Linux
 
@@ -126,10 +146,10 @@ the `curl` program.
 The window version needs `libx11-dev` and media keys need `libdbus-1-dev` (package names on Debian and
 Ubuntu). Without them `make` builds the terminal player alone, without media keys.
 
-```
+```bash
 sudo apt install libx11-dev libdbus-1-dev
 make
-make install          copies kollapse and kollapsew to ~/.local/bin
+make install    # copies kollapse and kollapsew to ~/.local/bin
 ```
 
 Settings, favorites and the Modland index live in `~/.config/kollapse/`.
@@ -159,9 +179,16 @@ Windows: MinGW GCC and `mingw32-make` (tested with 32-bit MinGW GCC 6.3). Linux:
 with GCC 15 on Ubuntu 26.04), plus the optional X11 and D-Bus headers above. libxmp, miniz and miniaudio
 are included in `third_party/`.
 
+Windows, builds `kollapse.exe` and `kollapsew.exe`:
+
+```powershell
+mingw32-make
 ```
-mingw32-make                 kollapse.exe and kollapsew.exe
-make                         Linux: kollapse and kollapsew
+
+Linux, builds `kollapse` and `kollapsew`:
+
+```bash
+make
 ```
 
 ## Credits

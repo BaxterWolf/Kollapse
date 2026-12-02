@@ -41,6 +41,8 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_LBUTTONDOWN: {
         to_fb(hw, lp, &x, &y);
+        int r = fb_overlay_click(x, y);
+        if (r >= 0) { if (r) DestroyWindow(hw); return 0; }
         if (fb_click_mute(x, y)) return 0;
         int i = fb_hit(x, y);
         if (i >= 0 && layout[i].type == W_LIST) core_click_list(layout[i].id, (y - layout[i].y - 1) / 11, (layout[i].h - 2) / 11);

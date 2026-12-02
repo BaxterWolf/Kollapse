@@ -25,6 +25,9 @@
 #include "miniz.h"
 #include "core.h"
 #include "xmsave.h"
+#include "s3msave.h"
+#include "itsave.h"
+#include "modsave.h"
 #include "modland.h"
 
 /* ---------------- layout ---------------- */
@@ -148,7 +151,7 @@ static char  *name_edit; static int name_max;   /* typing a name (song title, sa
 static int    rec = 1;                    /* editor: keys write notes (record) or only play them (jam) */
 #define NSET 5                                     /* song page: settings lines before the order list */
 static char  *pick[1024];
-static void   new_song(void);
+static void   new_song(int fmt);
 static void   autosave_tick(void);
 static void   export_tick(void);
 static void   autosave_done(void);
@@ -171,6 +174,10 @@ static void   pick_scan(void);
 static char   pick_dir[MAX_PATH];
 static int    song_key(int k);
 static void   song_text(int rows, int *first);
+enum { F_XM, F_S3M, F_IT, F_MOD, F_OTHER };
+static int song_fmt;                     /* format the song was opened in; rebuilds keep it */
+static unsigned char *song_orig;         /* the file as opened: native saves write back every unchanged part */
+static size_t song_orig_n;
 static unsigned char orig_head[80];      /* first bytes of the loaded file: format sniffing, XM flags */
 
 /* editor: cursor row/channel/column (0 note, 1-2 ins digits, 3-4 vol digits, 5 fx, 6-7 fx param), pattern */
@@ -644,6 +651,17 @@ static int load_mem(const void *mem, size_t memlen, const char *path, int keep_v
     memcpy(head, mem, memlen < sizeof head ? memlen : sizeof head);
     int sig_it_s3m = !memcmp(head, "IMPM", 4) || !memcmp(head + 44, "SCRM", 4);
     memcpy(orig_head, head, sizeof head);
+    if (!keep_view) {
+        free(song_orig); song_orig = malloc(memlen); song_orig_n = song_orig ? memlen : 0;
+        if (song_orig) memcpy(song_orig, mem, memlen);
+        song_fmt = !memcmp(head, "Extended Module:", 16) ? F_XM : !memcmp(head + 44, "SCRM", 4) ? F_S3M :
+                   !memcmp(head, "IMPM", 4) ? F_IT : F_OTHER;
+        if (song_fmt == F_OTHER && memlen >= 1084) {
+            const char *t = (const char *)mem + 1080;
+            if (!memcmp(t, "M.K.", 4) || !memcmp(t, "M!K!", 4) || (t[1] == 'C' && t[2] == 'H' && t[3] == 'N' && t[0] >= '1' && t[0] <= '9') ||
+                (t[2] == 'C' && t[3] == 'H' && t[0] >= '1' && t[0] <= '3' && t[1] >= '0' && t[1] <= '9')) song_fmt = F_MOD;
+        }
+    }
     is_it = !memcmp(head, "IMPM", 4);
     pv.on = 0;                                             /* preview voice points into the old module */
     int ok = xmp_load_module_from_memory(ctx, mem, (long)memlen) == 0 && xmp_start_player(ctx, RATE, 0) == 0;
@@ -907,6 +925,9 @@ void core_update(double dt)
 }
 
 /* ---------------- overlay ---------------- */
+#define K_SAVEAS 0x40000                 /* menu only: K_SAVEAS | format */
+#define K_NEW    0x50000                 /* menu only: K_NEW | format */
+#define K_CREDITS 0x60000
 static const char *menu_items[] = {
     "Help / keys          F1",
     "Play / restart       F5",
@@ -922,8 +943,15 @@ static const char *menu_items[] = {
     "Pattern editor       F2",
     "Samples              F3",
     "Instruments          F4",
-    "Save as XM           Ctrl+S",
-    "New song             Ctrl+N",
+    "Save                 Ctrl+S",
+    "Save as XM",
+    "Save as S3M",
+    "Save as IT",
+    "Save as MOD",
+    "New XM song          Ctrl+N",
+    "New S3M song",
+    "New IT song",
+    "New MOD song",
     "Load sample (WAV)    Ctrl+O",
     "Song / order list    F10",
     "Export WAV           Ctrl+E",
@@ -932,9 +960,10 @@ static const char *menu_items[] = {
     "Favorites            Shift+F",
     "Settings             C",
     "Downloads folder",
+    "Credits",
     "Quit                 Ctrl+Q",
 };
-static const int menu_keys[] = { K_F1, K_F5, K_F6, K_F8, 'n', 'p', 's', 'r', K_BACK, K_F9, K_F7, K_F2, K_F3, K_F4, K_CTRL | 's', K_CTRL | 'n', K_CTRL | 'o', K_F10, K_CTRL | 'e', K_CTRL | 'w', K_CTRL | 'f', 'F', 'c', K_CTRL | 'd', 17 };
+static const int menu_keys[] = { K_F1, K_F5, K_F6, K_F8, 'n', 'p', 's', 'r', K_BACK, K_F9, K_F7, K_F2, K_F3, K_F4, K_CTRL | 's', K_SAVEAS | F_XM, K_SAVEAS | F_S3M, K_SAVEAS | F_IT, K_SAVEAS | F_MOD, K_CTRL | 'n', K_NEW | F_S3M, K_NEW | F_IT, K_NEW | F_MOD, K_CTRL | 'o', K_F10, K_CTRL | 'e', K_CTRL | 'w', K_CTRL | 'f', 'F', 'c', K_CTRL | 'd', K_CREDITS, 17 };
 #define N_MENU_ACTIVE (int)(sizeof menu_keys / sizeof *menu_keys)
 static char media_line[80] = "media keys";
 static int help_page;
@@ -978,10 +1007,10 @@ static const char *help_lines[] = {
     "Shift+arrows       select a block",
     "Ctrl+C / X / P     copy / cut / paste (also Ctrl+V)",
     "Ctrl+J             interpolate volume / effect over the block",
-    "Ctrl+S             save as name-kollapse.xm",
+    "Ctrl+S             save as name-kollapse in the song's format (XM/S3M/IT/MOD)",
     "",
     "-- composing --",
-    "Ctrl+N             new song (8 channels, 1 pattern)",
+    "Ctrl+N             new XM song (Menu: new S3M / IT / MOD song)",
     "Ctrl+O             load a WAV into the selected instrument",
     "Ctrl+E             export the song to name-kollapse.wav",
     "Enter (editor)     play from the cursor",
@@ -1090,10 +1119,54 @@ const char **core_overlay(int *n, int *sel, const char **title)
         return (const char **)(pick + first);
     }
     if (overlay == 4) return ml_overlay(n, sel, title);
+    if (overlay == 5) {                                /* credits: three centred lines, then justified paragraphs */
+        enum { CW = 60 };                                  /* the window draws at most 64 characters a line */
+        static const char *src[] = {
+            "Kollapse " KOLLAPSE_VERSION,
+            "A tracker module player and editor for the terminal",
+            "Made by Baxter Wolf, licensed GPL-3.0",
+            "",
+            "Built on libxmp, miniaudio, miniz and font8x8. Inspired by FastTracker 2, Schism Tracker and "
+            "Impulse Tracker. Music search by Modland. All music remains the work of its authors.",
+            "",
+            "Everyone else who made this possible is listed, with their licenses, at github.com/BaxterWolf/Kollapse",
+        };
+        static char buf[24][CW + 1]; static const char *cr[24]; static int ncr, built;
+        for (int i = 0; !built && i < (int)(sizeof src / sizeof *src); i++) {
+            const char *t = src[i]; int L = (int)strlen(t);
+            if (i < 3) { snprintf(buf[ncr], CW + 1, "%*s", (CW + L) / 2, t); cr[ncr] = buf[ncr]; ncr++; continue; }
+            if (!L) { buf[ncr][0] = 0; cr[ncr] = buf[ncr]; ncr++; continue; }
+            while (*t && ncr < 24) {                       /* fill a line with whole words, then spread the gaps */
+                const char *w[16]; int wl[16], nw = 0, len = 0;
+                while (*t && nw < 16) {
+                    int l = (int)strcspn(t, " ");
+                    if (nw && len + 1 + l > CW) break;
+                    w[nw] = t; wl[nw++] = l; len += (nw > 1) + l;
+                    t += l; while (*t == ' ') t++;
+                }
+                char *o = buf[ncr]; int extra = *t && nw > 1 ? CW - len : 0;
+                for (int k = 0; k < nw; k++) {
+                    if (k) { int g = 1 + extra / (nw - 1) + (k <= extra % (nw - 1)); while (g--) *o++ = ' '; }
+                    memcpy(o, w[k], wl[k]); o += wl[k];
+                }
+                *o = 0; cr[ncr] = buf[ncr]; ncr++;
+            }
+        }
+        built = 1;
+        *n = ncr; *sel = OV_PLAIN; *title = "Credits   Esc close"; return cr;
+    }
     return NULL;
 }
 
 /* ---------------- input ---------------- */
+int core_overlay_click(int row)
+{
+    if (!overlay) return -1;
+    if (overlay == 1 && row >= 0 && row < N_MENU_ACTIVE) { osel = row; return core_key(K_ENTER); }
+    if (row == -1 && overlay != 3 && overlay != 4) overlay = 0;   /* outside: close (not the picker or search) */
+    return 0;
+}
+
 static void restart(void)
 {
     if (!loaded) { play_entry(fsel); return; }
@@ -1200,7 +1273,15 @@ void core_solo(int ch) { solo(ch); }
 static int fx_s3m(int t, int *p);
 static int fx_xm(int t);
 static int vol_fx(int t, int p, char out[3]);
-static void save_xm(void);
+static void save_song(int fmt);
+static int own_fmt(void);
+static int song_linear(void);
+static const unsigned char *own_head(void);
+static size_t own_n(void);
+static const char *fmt_ext(int fmt);
+static int write_song(const struct xmp_module *m, const char *path, int fmt, int linear, int from_xm,
+                      const unsigned char *orig, size_t on, char *lost, size_t lostn);
+static void out_path(char *out, size_t n, const char *ext);
 
 static int view_pat(void) { return page == P_EDIT ? epat : fi.pattern; }
 static int pat_rows(int p) { return loaded && p >= 0 && p < mi.mod->pat ? mi.mod->xxp[p]->rows : 0; }
@@ -1911,10 +1992,10 @@ int core_key(int k)
         case K_F1: if (overlay == 2) help_page++; else { overlay = 2; help_page = 0; } return 0;   /* F1 again: next page */
         case K_LEFT: case K_PGUP: if (overlay == 2 && help_page > 0) help_page--; return 0;
         case K_RIGHT: case K_PGDN: case ' ': if (overlay == 2) help_page++; return 0;
-        case K_UP:   if (overlay != 2 && osel > 0) osel--; return 0;
-        case K_DOWN: if (overlay != 2 && osel < n - 1) osel++; return 0;
+        case K_UP:   if (overlay == 1 && osel > 0) osel--; return 0;
+        case K_DOWN: if (overlay == 1 && osel < n - 1) osel++; return 0;
         case K_ENTER:
-            if (overlay == 2) { overlay = 0; return 0; }
+            if (overlay != 1) { overlay = 0; return 0; }
             overlay = 0;
             k = menu_keys[osel];
             if (k == 17) return 1;
@@ -1925,13 +2006,21 @@ int core_key(int k)
     int target = k == K_F2 ? P_EDIT : k == K_F3 ? P_SAMPLE : k == K_F4 ? P_INSTR : k == K_F7 ? P_SPECTRUM : k == K_F9 ? P_MESSAGE : k == K_F10 ? P_SONG : -1;
     if (target >= 0) { page = page == target ? P_PLAY : target; text_scroll = 0; return 0; }
     switch (k) {                                       /* everywhere */
-    case K_CTRL | 'n': new_song(); return 0;
+    case K_CTRL | 'n': new_song(F_XM); return 0;
     case K_CTRL | 'o': pick_open(); return 0;
     case K_CTRL | 'e': export_wav(); return 0;
     case K_CTRL | 'f': ml_show(); return 0;
     case K_CTRL | 'd': zipview[0] = 0; CreateDirectoryA(dl_dir, NULL); page = P_PLAY; enter_dir(dl_dir); return 0;
     case K_CTRL | 'w': { char d[MAX_PATH]; autosave_dir(d, sizeof d); zipview[0] = 0; if (d[0]) { CreateDirectoryA(d, NULL); page = P_PLAY; enter_dir(d); } return 0; }
-    case K_CTRL | 's': save_xm(); return 0;
+    case K_CTRL | 's': save_song(-1); return 0;
+    case K_SAVEAS | F_XM: save_song(F_XM); return 0;
+    case K_CREDITS: overlay = 5; return 0;
+    case K_SAVEAS | F_S3M: save_song(F_S3M); return 0;
+    case K_NEW | F_S3M: new_song(F_S3M); return 0;
+    case K_SAVEAS | F_IT: save_song(F_IT); return 0;
+    case K_NEW | F_IT: new_song(F_IT); return 0;
+    case K_SAVEAS | F_MOD: save_song(F_MOD); return 0;
+    case K_NEW | F_MOD: new_song(F_MOD); return 0;
     case K_CTRL | 'z': if (page == P_SAMPLE) sample_op('z'); else do_undo(); return 0;
     case K_CTRL | K_UP:   if (cur_ins > 0) cur_ins--; cur_sub = 0; return 0;
     case K_CTRL | K_DOWN: if (loaded && cur_ins < mi.mod->ins - 1) cur_ins++; cur_sub = 0; return 0;
@@ -2426,33 +2515,30 @@ void core_spectrum(float *bars, float *peaks, int n)
     for (int i = 0; i < n; i++) { int k = i * 64 / (n > 0 ? n : 1); bars[i] = spec[k]; peaks[i] = peak[k]; }
 }
 
-/* Ctrl+S: write the song as XM next to the original as <name>-kollapse.xm (never over the original) */
-static void save_xm(void)
+/* Ctrl+S: <name>-kollapse next to the original, in the song's own format (fmt -1) or the one picked in the menu */
+static void save_song(int fmt)
 {
     if (!loaded) return;
-    char out[PATHLEN], nm[PATHLEN];
-    snprintf(out, sizeof out, "%s", playing);
-    char *bar = strchr(out, '|');
-    if (bar) *bar = 0;                                     /* inside a zip: save next to the zip */
-    char *slash = strrchr(out, SEP);
-    if (slash) slash[1] = 0; else out[0] = 0;
-    snprintf(nm, sizeof nm, "%s", base(playing));
-    char *dot = strrchr(nm, '.');
-    if (dot) *dot = 0;
-    size_t l = strlen(nm);
-    if (!(l >= 9 && !_stricmp(nm + l - 9, "-kollapse"))) strcat(nm, "-kollapse");
-    strncat(out, nm, sizeof out - strlen(out) - 4);
-    strcat(out, ".xm");
-    int linear = !memcmp(orig_head, "Extended Module:", 16) ? orig_head[74] & 1 : is_it;
+    if (fmt < 0) fmt = own_fmt();
+    char out[PATHLEN], lost[160] = "";
+    out_path(out, sizeof out, fmt_ext(fmt));
+    int from_xm = !memcmp(orig_head, "Extended Module:", 16), r;
     EnterCriticalSection(&cs);
-    int r = xm_save(mi.mod, out, linear, !memcmp(orig_head, "Extended Module:", 16));
+    r = write_song(mi.mod, out, fmt, song_linear(), from_xm, fmt == song_fmt ? own_head() : NULL, own_n(), lost, sizeof lost);
     LeaveCriticalSection(&cs);
-    snprintf(status, sizeof status, r ? "save failed: %s" : "saved %s", base(out));
-    if (!r) { modified = 0; armed = 0; autosave_done(); }
+    if (r) snprintf(status, sizeof status, "save failed: %s", lost[0] ? lost : base(out));
+    else if (lost[0]) {                                    /* the status line is narrow: first item and a count */
+        int more = 0; char *comma = strchr(lost, ',');
+        for (char *c = comma; c; c = strchr(c + 1, ',')) more++;
+        if (comma) *comma = 0;
+        snprintf(status, sizeof status, more ? "saved %s - lost %s +%d" : "saved %s - lost %s", fmt == F_S3M ? "S3M" : fmt == F_IT ? "IT" : fmt == F_MOD ? "MOD" : "XM", lost, more);
+    }
+    else snprintf(status, sizeof status, "saved %s", base(out));
+    if (!r && !lost[0]) { modified = 0; armed = 0; autosave_done(); }   /* a lossy copy doesn't count as saved */
     if (!r && !zipview[0]) {                               /* show it in the list if we're in that folder */
         char d[PATHLEN]; snprintf(d, sizeof d, "%s%s", dirname, is_root_path(dirname) ? "" : SEPS);
         if (!_strnicmp(d, out, strlen(d))) {
-            char keep[128]; snprintf(keep, sizeof keep, "%s", status);
+            char keep[sizeof status]; snprintf(keep, sizeof keep, "%s", status);
             scan();
             for (int i = 0; i < nents; i++) if (!_stricmp(ents[i].name, base(out))) fsel = i;
             snprintf(status, sizeof status, "%s", keep);
@@ -2482,15 +2568,33 @@ static struct xmp_pattern *new_pattern(int rows, int chn)
 }
 
 static int song_linear(void) { return !memcmp(orig_head, "Extended Module:", 16) ? orig_head[74] & 1 : (is_it || !loaded); }
+/* the format the song lives in: its own when Kollapse has a writer for it, else XM */
+static int own_fmt(void) { return song_fmt == F_OTHER ? F_XM : song_fmt; }
+static const unsigned char *own_head(void) { return song_fmt == F_S3M || song_fmt == F_IT || song_fmt == F_MOD ? song_orig : NULL; }
+static size_t own_n(void) { return own_head() ? song_orig_n : 0; }
+static const char *fmt_ext(int fmt) { return fmt == F_S3M ? ".s3m" : fmt == F_IT ? ".it" : fmt == F_MOD ? ".mod" : ".xm"; }
+/* one writer per format. from_xm: m came from the XM loader (blank last pattern, XM effect codes) */
+static int write_song(const struct xmp_module *m, const char *path, int fmt, int linear, int from_xm,
+                      const unsigned char *orig, size_t on, char *lost, size_t lostn)
+{
+    int src = from_xm ? 1 : s3m_style ? 2 : 0;           /* XM loader / S3M-IT style effect codes / MOD-style */
+    int mix = -1, mono = 0;                               /* converting between S3M and IT: keep mono and mix volume */
+    if (song_orig && song_fmt == F_S3M && song_orig_n > 51) { mix = song_orig[51] & 0x7f; mono = !(song_orig[51] & 0x80); }
+    if (song_orig && song_fmt == F_IT && song_orig_n > 49) { mix = song_orig[49]; mono = !(song_orig[44] & 1); }
+    if (fmt == F_S3M) return s3m_save(m, path, orig, on, src, mix, mono, lost, lostn);
+    if (fmt == F_IT) return it_save(m, path, orig, on, src, linear, mix, mono, orig && loaded ? mi.comment : NULL, lost, lostn);
+    if (fmt == F_MOD) return mod_save(m, path, orig, on, src, lost, lostn);
+    return xm_save(m, path, linear, from_xm, lost, lostn);
+}
 
 /* write m as XM to a temp file, read it back, hand it to libxmp */
-static int write_reload(const struct xmp_module *m, int linear, int from_xm, const char *path, int keep_view)
+static int write_reload(const struct xmp_module *m, int fmt, int linear, int from_xm, const char *path, int keep_view)
 {
     char dir[MAX_PATH], tmp[MAX_PATH];
     GetTempPathA(MAX_PATH, dir);
     GetTempFileNameA(dir, "klp", 0, tmp);
     EnterCriticalSection(&cs);
-    int r = xm_save(m, tmp, linear, from_xm);
+    int r = write_song(m, tmp, fmt, linear, from_xm, keep_view ? own_head() : NULL, own_n(), NULL, 0);
     LeaveCriticalSection(&cs);
     size_t n = 0;
     void *buf = r ? NULL : read_file(tmp, &n);
@@ -2568,7 +2672,7 @@ static int rebuild(int chn, int addpat, int src, int ord_at, int ins, const stru
             sub[xi->nsm].vol = 64; sub[xi->nsm].pan = 128; sub[xi->nsm].xpo = xpo; sub[xi->nsm].fin = fin; sub[xi->nsm].sid = m->smp;
             xi->sub = sub; xi->nsm++;
             m2.ins = nins; m2.smp = m->smp + 1;
-            int ok = write_reload(&m2, song_linear(), 0, playing, 1);
+            int ok = write_reload(&m2, own_fmt(), song_linear(), 0, playing, 1);
             if (ok) modified = 1;
             return ok;
         }
@@ -2582,27 +2686,29 @@ static int rebuild(int chn, int addpat, int src, int ord_at, int ins, const stru
         xi->sub[0].xpo = xpo; xi->sub[0].fin = fin; xi->sub[0].sid = m->smp;
         m2.ins = nins; m2.smp = m->smp + 1;
     }
-    int ok = write_reload(&m2, song_linear(), 0, playing, 1);
+    int ok = write_reload(&m2, own_fmt(), song_linear(), 0, playing, 1);
     if (ok) modified = 1;
     return ok;
 }
 
-/* Ctrl+N: an empty XM - 8 channels, one 64-row pattern, 8 empty instrument slots */
-static void new_song(void)
+/* Ctrl+N / menu: an empty song in fmt - 8 channels (MOD: 4), one 64-row pattern, 8 empty instrument slots */
+static void new_song(int fmt)
 {
     if (!discard_ok()) return;
     struct xmp_module m;
     memset(&m, 0, sizeof m);
     snprintf(m.name, sizeof m.name, "untitled");
-    m.chn = 8; m.pat = 1; m.trk = 8; m.ins = 8; m.smp = 0; m.spd = 6; m.bpm = 125; m.len = 1; m.gvl = 64;
+    int nc = fmt == F_MOD ? 4 : 8;                        /* MOD: a 4-channel ProTracker song */
+    m.chn = nc; m.pat = 1; m.trk = nc; m.ins = 8; m.smp = 0; m.spd = 6; m.bpm = 125; m.len = 1; m.gvl = 64;
     m.xxp = own(calloc(1, sizeof *m.xxp));
     m.xxt = own(calloc(8, sizeof *m.xxt));
     m.xxi = own(calloc(8, sizeof *m.xxi));
     if (!m.xxp || !m.xxt || !m.xxi) { free_owned(); return; }
-    m.xxp[0] = new_pattern(64, 8);
-    for (int c = 0; c < 8; c++) { m.xxt[c] = new_track(64); m.xxp[0]->index[c] = c; }
-    char path[PATHLEN]; snprintf(path, sizeof path, "%s" SEPS "untitled.xm", dirname);
-    if (write_reload(&m, 1, 0, path, 0)) {
+    m.xxp[0] = new_pattern(64, nc);
+    for (int c = 0; c < nc; c++) { m.xxt[c] = new_track(64); m.xxp[0]->index[c] = c; }
+    for (int c = 0; c < 8; c++) m.xxc[c].pan = c & 1 ? 0xc0 : 0x30;   /* S3M keeps per-channel panning: L R L R */
+    char path[PATHLEN]; snprintf(path, sizeof path, "%s" SEPS "untitled%s", dirname, fmt_ext(fmt));
+    if (write_reload(&m, fmt, 1, 0, path, 0)) {
         stop();
         page = P_EDIT; erow = ech = ecol = epat = cur_ins = 0;
         snprintf(status, sizeof status, "new song - Ctrl+O loads a sample into instrument 01");
@@ -2655,6 +2761,8 @@ static short *load_wav(const char *path, int *frames, int *rate)
 /* put a WAV into instrument slot `ins` (pitch from its sample rate: C-5 plays it at its own speed) */
 static int load_sample_into(const char *path, int ins, int append)
 {
+    if (append && (song_fmt == F_S3M || song_fmt == F_MOD)) { snprintf(status, sizeof status, "%s instruments hold one sample", song_fmt == F_MOD ? "MOD" : "S3M"); return 0; }
+    if (song_fmt == F_MOD && ins >= 31) { snprintf(status, sizeof status, "MOD has 31 sample slots"); return 0; }
     int frames = 0, rate = 0;
     short *d = load_wav(path, &frames, &rate);
     if (!d || frames <= 0) { free(d); snprintf(status, sizeof status, "can't read %s (needs PCM or float WAV)", base(path)); return 0; }
@@ -2758,6 +2866,7 @@ static int song_key(int k)                                 /* 1 = handled */
         if (song_sel == 1) { int v = m->bpm + d; if (v >= 32 && v <= 255) { snap_coalesce((6 << 24) | 1); m->bpm = v; modified = 1; } }
         else if (song_sel == 2) { int v = m->spd + d; if (v >= 1 && v <= 31) { snap_coalesce((6 << 24) | 2); m->spd = v; modified = 1; } }
         else if (song_sel == 3) { int v = m->chn + d; if (v >= 1 && v <= 32) rebuild(v, 0, 0, -1, -1, NULL, 0, 0, 0); }
+        else if (song_sel == 4 && (song_fmt == F_S3M || song_fmt == F_MOD)) snprintf(status, sizeof status, "%s patterns are always 64 rows", song_fmt == F_MOD ? "MOD" : "S3M");
         else if (song_sel == 4 && epat < real_pats()) {    /* length of the pattern open in the editor */
             int v = m->xxp[epat]->rows + d;
             if (v < 1) v = 1;
@@ -2838,7 +2947,7 @@ static int replace_sample(int sid, const struct xmp_sample *ns)
     if (!m2.xxs) { free_owned(); return 0; }
     for (int i = 0; i < m->smp; i++) m2.xxs[i] = m->xxs[i];
     m2.xxs[sid] = *ns;
-    int ok = write_reload(&m2, song_linear(), !memcmp(orig_head, "Extended Module:", 16), playing, 1);
+    int ok = write_reload(&m2, own_fmt(), song_linear(), !memcmp(orig_head, "Extended Module:", 16), playing, 1);
     if (ok) modified = 1;
     return ok;
 }
@@ -2994,7 +3103,7 @@ static void *song_bytes(size_t *n)
     GetTempPathA(MAX_PATH, dir);
     GetTempFileNameA(dir, "klp", 0, tmp);
     EnterCriticalSection(&cs);
-    int r = xm_save(mi.mod, tmp, song_linear(), !memcmp(orig_head, "Extended Module:", 16));
+    int r = write_song(mi.mod, tmp, own_fmt(), song_linear(), !memcmp(orig_head, "Extended Module:", 16), own_head(), own_n(), NULL, 0);
     LeaveCriticalSection(&cs);
     void *buf = r ? NULL : read_file(tmp, n);
     DeleteFileA(tmp);
@@ -3029,7 +3138,7 @@ static void autosave_name(char *out, size_t n)
     snprintf(nm, sizeof nm, "%s", base(playing));
     char *dot = strrchr(nm, '.');
     if (dot) *dot = 0;
-    snprintf(out, n, "%s" SEPS "kollapse" SEPS "autosave" SEPS "%s.xm", app, nm);
+    snprintf(out, n, "%s" SEPS "kollapse" SEPS "autosave" SEPS "%s%s", app, nm, fmt_ext(own_fmt()));
 }
 static void autosave_dir(char *out, size_t n)
 {
@@ -3045,7 +3154,7 @@ static void autosave_now(void)
     snprintf(dir, sizeof dir, "%s" SEPS "kollapse" SEPS "autosave", app); CreateDirectoryA(dir, NULL);
     autosave_name(autosave_path, sizeof autosave_path);
     EnterCriticalSection(&cs);
-    xm_save(mi.mod, autosave_path, song_linear(), !memcmp(orig_head, "Extended Module:", 16));
+    write_song(mi.mod, autosave_path, own_fmt(), song_linear(), !memcmp(orig_head, "Extended Module:", 16), own_head(), own_n(), NULL, 0);
     LeaveCriticalSection(&cs);
 }
 static void autosave_tick(void)

@@ -169,13 +169,25 @@ int fb_hit(int mx, int my)               /* layout index of the button or list u
     return -1;
 }
 
-void fb_click(int x, int y)              /* a whole click: scope/pan bar mute, list row, or button */
+static int ov_on, ov_x, ov_y, ov_w, ov_h;   /* the overlay box as last drawn */
+
+int fb_overlay_click(int x, int y)
 {
-    if (fb_click_mute(x, y)) return;
+    if (!ov_on) return -1;
+    int in = x >= ov_x && x < ov_x + ov_w && y >= ov_y && y < ov_y + ov_h;
+    return core_overlay_click(!in ? -1 : y >= ov_y + 18 ? (y - ov_y - 18) / 10 : -2);
+}
+
+int fb_click(int x, int y)               /* a whole click: overlay, scope/pan bar mute, list row, or button */
+{
+    int r = fb_overlay_click(x, y);
+    if (r >= 0) return r;
+    if (fb_click_mute(x, y)) return 0;
     int i = fb_hit(x, y);
-    if (i < 0) return;
+    if (i < 0) return 0;
     if (layout[i].type == W_LIST) core_click_list(layout[i].id, (y - layout[i].y - 1) / 11, (layout[i].h - 2) / 11);
     else core_action(layout[i].id);
+    return 0;
 }
 
 int fb_click_mute(int x, int y)       /* framebuffer coords; 1 if it hit a scope or pan bar */
@@ -383,6 +395,7 @@ static void draw_overlay(void)
     w += 24;
     if (w > SCREEN_W - 8) w = SCREEN_W - 8;
     int h = n * 10 + 28, x = (SCREEN_W - w) / 2, y = (SCREEN_H - h) / 2;
+    ov_on = 1; ov_x = x; ov_y = y; ov_w = w; ov_h = h;
     fill(x + 4, y + 4, w, h, C_SHADOW);
     raised(x, y, w, h);
     text_sh(x + (w - text_w(title)) / 2, y + 4, title, C_TEXT, x + w);
@@ -390,14 +403,14 @@ static void draw_overlay(void)
     for (int i = 0; i < n; i++) {
         int ly = y + 19 + i * 10;
         if (i == sel) fill(x + 7, ly - 1, w - 13, 10, C_SEL);
-        uint32_t c = lines[i][0] == '-' ? C_FX : lines[i][0] == ' ' ? C_DIM : C_TEXT;
+        uint32_t c = lines[i][0] == '-' ? C_FX : lines[i][0] == ' ' && sel != OV_PLAIN ? C_DIM : C_TEXT;
         mono(x + 12, ly, lines[i], 64, c);
     }
 }
 
 void fb_render(void)
 {
-    nchit = 0;
+    nchit = ov_on = 0;
     fill(0, 0, SCREEN_W, SCREEN_H, C_DESK);
     for (int i = 0; i < layout_count; i++) {
         const widget_t *w = &layout[i];

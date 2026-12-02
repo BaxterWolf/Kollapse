@@ -56,8 +56,8 @@ endif
 
 XMPOBJ  = $(addprefix $(B)/,$(addsuffix .o,$(XMP_SRC) $(XMP_LDR) $(XMP_PW) $(XMP_DEP) $(XMP_LHA)))
 LIBS    = $(B)/libxmp.a $(B)/miniz.o $(SYSLIBS)
-CORE_C  = src/fb.c src/core.c src/xmsave.c src/modland.c src/mpris.c
-CORE_H  = src/fb.h src/core.h src/compat.h src/term.h src/mpris.h
+CORE_C  = src/fb.c src/core.c src/xmsave.c src/s3msave.c src/itsave.c src/modsave.c src/modland.c src/mpris.c
+CORE_H  = src/fb.h src/core.h src/compat.h src/term.h src/mpris.h src/xmsave.h src/s3msave.h src/itsave.h src/modsave.h src/savebuf.h
 
 $(B)/%.o: %.c
 	@mkdir -p $(B)

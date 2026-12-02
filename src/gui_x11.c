@@ -117,6 +117,7 @@ int main(int argc, char **argv)
             case ButtonPress:
                 to_fb(e.xbutton.x, e.xbutton.y, &x, &y);
                 if (e.xbutton.button == 3) { fb_click_solo(x, y); break; }
+                if (e.xbutton.button == 1) { int r = fb_overlay_click(x, y); if (r > 0) goto out; if (r == 0) break; }
                 if (e.xbutton.button != 1 || fb_click_mute(x, y)) break;
                 int i = fb_hit(x, y);
                 if (i >= 0 && layout[i].type == W_LIST) core_click_list(layout[i].id, (y - layout[i].y - 1) / 11, (layout[i].h - 2) / 11);

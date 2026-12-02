@@ -115,4 +115,8 @@ void  core_wave_range(float *a, float *b); /* sample page selection as 0..1 (-1 
 
 /* overlay (menu / help); NULL when closed */
 const char **core_overlay(int *n, int *sel, const char **title);
+#define OV_PLAIN -2                     /* sel: plain text, lines starting with a space aren't dimmed */
+/* mouse on the open overlay: row clicked, -1 outside it, -2 inside but on no row.
+   -1 back when no overlay is open (the click goes on), else 1 to quit */
+int core_overlay_click(int row);
 #endif
