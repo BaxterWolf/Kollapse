@@ -994,10 +994,10 @@ static const char *help_lines[] = {
     "R                  repeat: off / track / all",
     "F / Shift+F        star a track (favorite) / open favorites",
     "Ctrl+F             search Modland",
-    "Ctrl+D             Discover: random Modland tracks, one after another",
+    "Ctrl+D             Discover: endless random Modland tracks",
     "C                  settings: theme, fade, silence skip, sound...",
-    "[ ]                previous / next subsong (files with several songs)",
-    "                   songs that loop fade out, silence skips (C to set)",
+    "[ ]                previous / next subsong",
+    "                   looping songs fade out; silence skips (C)",
     "F5                 play / restart song",
     "F6 or Space        pause / resume",
     "F8                 stop",
@@ -1014,12 +1014,15 @@ static const char *help_lines[] = {
     "Ctrl+Q             quit",
     "",
     "-- pattern editor (F2) --",
-    "arrows Tab PgUp/Dn move    Ctrl+PgUp/Dn  pattern",
-    "Z S X D C V..  Q 2 W 3 E.. notes (FT2 piano)",
+    "arrows Tab PgUp/Dn move the cursor",
+    "Ctrl+PgUp/PgDn     previous / next pattern",
+    "Z S X D C V..      notes, lower octave (FT2 piano)",
+    "Q 2 W 3 E..        notes, upper octave",
     "[ ]                octave down / up",
-    "`                  key off      Delete  clear",
+    "`                  key off",
+    "Delete             clear",
     "0-9 A-F G-Z        instrument, volume, effect",
-    "Ctrl+Up/Down       instrument   Ctrl+Z  undo",
+    "Ctrl+Up/Down       previous / next instrument",
     "Ctrl+R             record on/off (off = jam: keys only play)",
     "                   while playing, notes land on the row you hear",
     "\\                  solo the cursor channel (again: all on)",
@@ -1027,7 +1030,7 @@ static const char *help_lines[] = {
     "Shift+arrows       select a block",
     "Ctrl+C / X / P     copy / cut / paste (also Ctrl+V)",
     "Ctrl+J             interpolate volume / effect over the block",
-    "Ctrl+S             save as name-kollapse in the song's format (XM/S3M/IT/MOD)",
+    "Ctrl+S             save as name-kollapse, in the song's format",
     "",
     "-- composing --",
     "Ctrl+N             new XM song (Menu: new S3M / IT / MOD song)",
@@ -1044,8 +1047,9 @@ static const char *help_lines[] = {
     "-- Modland search (Ctrl+F) --",
     "type               artist / title words (all must match)",
     "Up/Down Enter      pick, download and play",
-    "Ctrl+R             fetch a fresh index    Esc  close",
-    "                   downloads go to the downloads= folder in kollapse.ini",
+    "Ctrl+R             fetch a fresh index",
+    "Esc                close",
+    "                   saved to the Downloads folder (settings, C)",
 };
 static const char *fx_xm_lines[] = {
     "",
@@ -1092,11 +1096,11 @@ const char **core_overlay(int *n, int *sel, const char **title)
 {
     if (overlay == 1) { *n = sizeof menu_items / sizeof *menu_items; *sel = osel; *title = "Menu"; return menu_items; }
     if (overlay == 2) {
-        snprintf(media_line, sizeof media_line, "media keys         play-pause, next, prev, stop %s",
+        snprintf(media_line, sizeof media_line, "media keys         %s",   /* help lines: 64 at most, the window's width */
 #ifdef _WIN32
-                 media_ok == 4 ? "(active)" : media_ok > 0 ? "(some taken by another app)" : "(taken by another app)");
+                 media_ok == 4 ? "play/pause, next, prev, stop" : media_ok > 0 ? "some are taken by another app" : "taken by another app");
 #else
-                 media_ok == 4 ? "(active, MPRIS)" : "(off: no D-Bus)");
+                 media_ok == 4 ? "play/pause, next, prev, stop (MPRIS)" : "off: no D-Bus");
 #endif
         static const char *all[128];                       /* keys, then the effects of the song's format */
         int nh = sizeof help_lines / sizeof *help_lines, nf = s3m_style ? sizeof fx_s3m_lines / sizeof *fx_s3m_lines : sizeof fx_xm_lines / sizeof *fx_xm_lines;
@@ -1125,7 +1129,7 @@ const char **core_overlay(int *n, int *sel, const char **title)
         for (int k = 0; k < len[help_page]; k++) if (cnt || all[a + k][0]) pg[cnt++] = all[a + k];
         static char ttl[64];
         snprintf(ttl, sizeof ttl, "Kollapse " KOLLAPSE_VERSION "  Help %d/%d   Left/Right page   Esc close", help_page + 1, np);
-        *n = cnt; *sel = -1; *title = ttl; return pg;
+        *n = cnt; *sel = OV_PLAIN; *title = ttl; return pg;          /* indented notes in the normal colour too */
     }
     if (overlay == 3) {                                /* sample picker: a 16-line window around the selection */
         static char ttl[96];
@@ -2141,8 +2145,8 @@ const char *core_field(int id, char *b)
         case P_CONFIG:   return "C or Esc Back  Up/Down Pick  Left/Right Change  Enter Edit folder";
         case P_SONG:     return "F10 Back  Up/Down Select  Left/Right Change  Enter Edit  Ins/Del  N New ptn  C Clone  ^S Save";
         }
-        return loaded && nseq > 1 ? "F1 Help  F2 Edit  F3 Smp  F4 Ins  N/P Track  F5 Play  F6 Pause  F8 Stop  F Fav  [ ] Subsong  ^F Search  Esc Menu"
-                                  : "F1 Help  F2 Edit  F3 Smp  F4 Ins  N/P Track  F5 Play  F6 Pause  F8 Stop  F Fav  C Settings  ^F Search  Esc Menu";
+        return loaded && nseq > 1 ? "F1 Help  F2 Edit  N/P Track  F5 Play  F6 Pause  F Fav  [ ] Subsong  ^F Search"   /* under 80: fits a terminal */
+                                  : "F1 Help  F2 Edit  N/P Track  F5 Play  F6 Pause  F Fav  C Settings  ^F Search";
     }
     if (!loaded) return b;
     switch (id) {
