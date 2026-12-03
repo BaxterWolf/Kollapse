@@ -53,6 +53,25 @@ contains about 176,000 modules in supported formats.
 Pressing Enter on a result downloads the module to `Music\Kollapse\<artist>` and plays it. No account
 or API key is required.
 
+### Discover
+
+`Ctrl+D` plays random modules from Modland until you stop it. A setup page comes first. Press Enter to
+start straight away, or narrow it down: type an artist's name and pick from the suggestions (add as
+many as you like), choose formats (MOD, XM, S3M and IT by default) and set a size range. The default
+range skips files under 10 KB, which cuts out most jingles. Kollapse remembers these settings.
+
+With no artist chosen, Kollapse picks a random artist first and then one of their tracks. Otherwise the
+few people with thousands of files on Modland would come up most of the time.
+
+Discover doesn't repeat itself unless you turn that off. Every track it has played is listed in
+`discover.txt` in `%APPDATA%\kollapse` (`~/.config/kollapse` on Linux); delete a line and that track
+can come up again.
+
+`N` skips, `P` goes back, and `F` keeps the track you're hearing: it's copied to
+`Music\Kollapse\<artist>` and added to favorites. The rest is temporary. Only the last 10 tracks stay
+on disk, in a `discover` folder in the same place, and the next one downloads while the current one
+plays.
+
 ## Composing
 
 ![The pattern editor](.github/assets/editor.png)
@@ -184,6 +203,7 @@ The function keys follow Schism Tracker. `F1` lists all keys; the most common ar
 | `F` / `Shift+F` | star a track, open favorites |
 | `[` / `]` | previous, next subsong |
 | `Ctrl+F` | search Modland |
+| `Ctrl+D` | Discover: random Modland tracks |
 | `C` | settings |
 | `F2` / `F3` / `F4` | pattern editor, samples, instruments |
 | `F9` / `F10` | song message, song page |

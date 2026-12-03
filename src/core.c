@@ -160,6 +160,15 @@ static void   export_wav(void);
 static int    cfg_key(int k);
 static void   cfg_text(int rows, int *first);
 static int    is_fav(const char *path);
+static int    disc_on;                  /* Discover is choosing the tracks */
+static void   disc_step(int d);
+static void   disc_load(void);
+static void   disc_open(void);
+static void   disc_tick(void);
+static int    disc_key(int k);
+static int    disc_playing(void);
+static void   disc_keep(void);
+static const char **disc_overlay(int *n, int *sel, const char **title);
 static void   fav_toggle(void);
 static void   fav_open(void);
 static const char **ml_overlay(int *n, int *sel, const char **title);
@@ -478,6 +487,13 @@ static int cmp_ent(const void *a, const void *b)
 /* ---------------- settings: %APPDATA%\kollapse.ini, saved on every change ---------------- */
 static char ini[MAX_PATH], lastdir[MAX_PATH], dl_dir[MAX_PATH];
 
+static void dl_default(void)                               /* Music\Kollapse, written so it can be changed */
+{
+    char home[MAX_PATH];
+    if (GetEnvironmentVariableA("USERPROFILE", home, MAX_PATH)) snprintf(dl_dir, sizeof dl_dir, "%s" SEPS "Music" SEPS "Kollapse", home);
+    if (ini[0]) WritePrivateProfileStringA("kollapse", "downloads", dl_dir, ini);
+}
+
 static void save_settings(void)
 {
     char b[16];
@@ -514,11 +530,7 @@ static void load_settings(void)
     GetPrivateProfileStringA("kollapse", "downloads", "", dl_dir, MAX_PATH, ini);
     fade_secs = GetPrivateProfileIntA("kollapse", "fade", -1, ini);
     if (fade_secs < 0 || fade_secs > 60) { fade_secs = 8; WritePrivateProfileStringA("kollapse", "fade", "8", ini); }   /* seconds; 0 = stop at the loop */
-    if (!dl_dir[0]) {                                      /* default: Music\Kollapse, written so it can be changed */
-        char home[MAX_PATH];
-        if (GetEnvironmentVariableA("USERPROFILE", home, MAX_PATH)) snprintf(dl_dir, sizeof dl_dir, "%s" SEPS "Music" SEPS "Kollapse", home);
-        WritePrivateProfileStringA("kollapse", "downloads", dl_dir, ini);
-    }
+    if (!dl_dir[0]) dl_default();
     skip_secs    = GetPrivateProfileIntA("kollapse", "skip_silence", 4, ini);
     subsongs     = GetPrivateProfileIntA("kollapse", "subsongs", 1, ini) != 0;
     interp       = GetPrivateProfileIntA("kollapse", "interpolation", XMP_INTERP_SPLINE, ini);
@@ -742,6 +754,7 @@ static void play_entry(int i)
     if (ents[i].dir == 2) { open_zip(ents[i].name); return; }
     if (!ents[i].dir && !discard_ok()) return;
     if (ents[i].dir) { enter_dir(ents[i].name); return; }
+    disc_on = 0;                                           /* a track picked by hand ends Discover */
     for (int k = 0; k < npl; k++) free(pl[k]);
     npl = 0;
     int first = 0;
@@ -759,6 +772,7 @@ static void play_entry(int i)
 /* next/previous in the playlist; at the ends wrap only with repeat-all */
 static void step(int d)
 {
+    if (disc_on) { if (!(modified && ended_auto)) disc_step(d); return; }
     if (!npl) return;
     if (modified && ended_auto) { snprintf(status, sizeof status, "song ended - unsaved edits kept"); return; }
     if (!discard_ok()) return;
@@ -792,6 +806,7 @@ void core_init(int argc, char **argv, int prefer_last)
     ctx = xmp_create_context();
     srand(GetTickCount());
     load_settings();
+    disc_load();
     char pick[MAX_PATH] = "";
     int use_last = argc > 1 && !strcmp(argv[1], "-l");
     if (argc <= 1) use_last = prefer_last || !folder_has_stuff();
@@ -907,6 +922,7 @@ void core_update(double dt)
     autosave_tick();
     export_tick();
     ml_tick();
+    disc_tick();
     float k = (float)exp(-dt * 6);
     for (int i = 0; i < 256; i++) glow[i] *= k;
     if (loaded && state == 1)
@@ -928,6 +944,7 @@ void core_update(double dt)
 #define K_SAVEAS 0x40000                 /* menu only: K_SAVEAS | format */
 #define K_NEW    0x50000                 /* menu only: K_NEW | format */
 #define K_CREDITS 0x60000
+#define K_DLDIR   0x70000
 static const char *menu_items[] = {
     "Help / keys          F1",
     "Play / restart       F5",
@@ -957,13 +974,14 @@ static const char *menu_items[] = {
     "Export WAV           Ctrl+E",
     "Autosave folder",
     "Search Modland       Ctrl+F",
+    "Discover             Ctrl+D",
     "Favorites            Shift+F",
     "Settings             C",
     "Downloads folder",
     "Credits",
     "Quit                 Ctrl+Q",
 };
-static const int menu_keys[] = { K_F1, K_F5, K_F6, K_F8, 'n', 'p', 's', 'r', K_BACK, K_F9, K_F7, K_F2, K_F3, K_F4, K_CTRL | 's', K_SAVEAS | F_XM, K_SAVEAS | F_S3M, K_SAVEAS | F_IT, K_SAVEAS | F_MOD, K_CTRL | 'n', K_NEW | F_S3M, K_NEW | F_IT, K_NEW | F_MOD, K_CTRL | 'o', K_F10, K_CTRL | 'e', K_CTRL | 'w', K_CTRL | 'f', 'F', 'c', K_CTRL | 'd', K_CREDITS, 17 };
+static const int menu_keys[] = { K_F1, K_F5, K_F6, K_F8, 'n', 'p', 's', 'r', K_BACK, K_F9, K_F7, K_F2, K_F3, K_F4, K_CTRL | 's', K_SAVEAS | F_XM, K_SAVEAS | F_S3M, K_SAVEAS | F_IT, K_SAVEAS | F_MOD, K_CTRL | 'n', K_NEW | F_S3M, K_NEW | F_IT, K_NEW | F_MOD, K_CTRL | 'o', K_F10, K_CTRL | 'e', K_CTRL | 'w', K_CTRL | 'f', K_CTRL | 'd', 'F', 'c', K_DLDIR, K_CREDITS, 17 };
 #define N_MENU_ACTIVE (int)(sizeof menu_keys / sizeof *menu_keys)
 static char media_line[80] = "media keys";
 static int help_page;
@@ -975,6 +993,8 @@ static const char *help_lines[] = {
     "S                  shuffle on / off",
     "R                  repeat: off / track / all",
     "F / Shift+F        star a track (favorite) / open favorites",
+    "Ctrl+F             search Modland",
+    "Ctrl+D             Discover: random Modland tracks, one after another",
     "C                  settings: theme, fade, silence skip, sound...",
     "[ ]                previous / next subsong (files with several songs)",
     "                   songs that loop fade out, silence skips (C to set)",
@@ -1119,6 +1139,7 @@ const char **core_overlay(int *n, int *sel, const char **title)
         return (const char **)(pick + first);
     }
     if (overlay == 4) return ml_overlay(n, sel, title);
+    if (overlay == 6) return disc_overlay(n, sel, title);
     if (overlay == 5) {                                /* credits: three centred lines, then justified paragraphs */
         enum { CW = 60 };                                  /* the window draws at most 64 characters a line */
         static const char *src[] = {
@@ -1162,7 +1183,10 @@ const char **core_overlay(int *n, int *sel, const char **title)
 int core_overlay_click(int row)
 {
     if (!overlay) return -1;
-    if (overlay == 1 && row >= 0 && row < N_MENU_ACTIVE) { osel = row; return core_key(K_ENTER); }
+    if (overlay == 1 && row >= 0 && row < N_MENU_ACTIVE) {   /* like the file list: click picks, click again runs */
+        if (osel != row) { osel = row; return 0; }
+        return core_key(K_ENTER);
+    }
     if (row == -1 && overlay != 3 && overlay != 4) overlay = 0;   /* outside: close (not the picker or search) */
     return 0;
 }
@@ -1938,6 +1962,7 @@ int core_hook_key(const char **s)
     case '[': return K_CTRL | K_LEFT;   case ']': return K_CTRL | K_RIGHT;
     case 'T': return 20;     case 'R': return 18;             case 'Y': return 12;
     case 'S': return K_ENTER | K_SHIFT;  case 'X': return 5;  case 'j': return 10;  case 'F': return 6;
+    case 'G': return 4;      case 'W': Sleep(1000); return 0;   /* Ctrl+D; W waits a second (downloads) */
     case 'P': return K_CTRL | K_PGDN;   case 'p': return K_CTRL | K_PGUP;
     case '<': return K_LEFT; case '>': return K_RIGHT;  case 'h': return K_HOME;
     }
@@ -1960,18 +1985,24 @@ int core_key(int k)
     if (k == 5) k = K_CTRL | 'e';                      /* Ctrl+E: export WAV */
     if (k == 10) k = K_CTRL | 'j';                     /* Ctrl+J: interpolate */
     if (k == 6) k = K_CTRL | 'f';                      /* Ctrl+F: Modland search */
+    if (k == 4) k = K_CTRL | 'd';                      /* Ctrl+D: Discover */
     if (armed && k != armed_key) armed = 0;            /* the "again to discard" warning is for one key only */
     last_key = k;
     if (name_edit) {                                   /* typing a name: Enter / Esc ends it */
         size_t l = strlen(name_edit);
         int setting = name_edit == dl_dir;
-        if (k == K_ENTER || k == K_ESC || (!loaded && !setting)) { name_edit = NULL; if (setting) save_settings(); }
+        if (k == K_ENTER || k == K_ESC || (!loaded && !setting)) {
+            name_edit = NULL;
+            if (setting && !dl_dir[0]) dl_default();     /* emptied: back to Music\Kollapse */
+            if (setting) save_settings();
+        }
         else if (k == K_BACK && l) name_edit[l - 1] = 0;
         else if (k >= 32 && k < 127 && (int)l < name_max) { name_edit[l] = (char)k; name_edit[l + 1] = 0; }
         if (!setting) modified = 1;
         return 0;
     }
     if (overlay == 4) { ml_key(k); return 0; }          /* Modland search */
+    if (overlay == 6) { disc_key(k); return 0; }        /* Discover setup */
     if (overlay == 3) {                                /* sample picker */
         switch (k) {
         case K_ESC: case K_CTRL | 'o': overlay = 0; break;
@@ -2010,7 +2041,8 @@ int core_key(int k)
     case K_CTRL | 'o': pick_open(); return 0;
     case K_CTRL | 'e': export_wav(); return 0;
     case K_CTRL | 'f': ml_show(); return 0;
-    case K_CTRL | 'd': zipview[0] = 0; CreateDirectoryA(dl_dir, NULL); page = P_PLAY; enter_dir(dl_dir); return 0;
+    case K_CTRL | 'd': disc_open(); return 0;
+    case K_DLDIR: zipview[0] = 0; ml_make_dirs(dl_dir); page = P_PLAY; enter_dir(dl_dir); return 0;
     case K_CTRL | 'w': { char d[MAX_PATH]; autosave_dir(d, sizeof d); zipview[0] = 0; if (d[0]) { CreateDirectoryA(d, NULL); page = P_PLAY; enter_dir(d); } return 0; }
     case K_CTRL | 's': save_song(-1); return 0;
     case K_SAVEAS | F_XM: save_song(F_XM); return 0;
@@ -2046,7 +2078,7 @@ int core_key(int k)
     case K_END:  fsel = nents - 1; break;
     case K_ENTER: play_entry(fsel); break;
     case K_BACK: if (nents && !strcmp(ents[0].name, "..")) enter_dir(".."); break;
-    case K_F5: if (sel_is_playing() || (loaded && ents[fsel].dir)) restart(); else play_entry(fsel); break;
+    case K_F5: if (sel_is_playing() || (loaded && ents[fsel].dir) || disc_playing()) restart(); else play_entry(fsel); break;
     case 's': case 'S': toggle_shuffle(); break;
     case 'r': case 'R': repeat = (repeat + 1) % 3; save_settings(); break;
     case 'f': fav_toggle(); break;
@@ -2109,8 +2141,8 @@ const char *core_field(int id, char *b)
         case P_CONFIG:   return "C or Esc Back  Up/Down Pick  Left/Right Change  Enter Edit folder";
         case P_SONG:     return "F10 Back  Up/Down Select  Left/Right Change  Enter Edit  Ins/Del  N New ptn  C Clone  ^S Save";
         }
-        return loaded && nseq > 1 ? "F1 Help  F2 Edit  F3 Smp  F4 Ins  F9 Msg  F5 Play  F6 Pause  F8 Stop  F Fav  [ ] Subsong  ^F Search  Esc Menu"
-                                  : "F1 Help  F2 Edit  F3 Smp  F4 Ins  F9 Msg  F5 Play  F6 Pause  F8 Stop  F Fav  C Settings  ^F Search  Esc Menu";
+        return loaded && nseq > 1 ? "F1 Help  F2 Edit  F3 Smp  F4 Ins  N/P Track  F5 Play  F6 Pause  F8 Stop  F Fav  [ ] Subsong  ^F Search  Esc Menu"
+                                  : "F1 Help  F2 Edit  F3 Smp  F4 Ins  N/P Track  F5 Play  F6 Pause  F8 Stop  F Fav  C Settings  ^F Search  Esc Menu";
     }
     if (!loaded) return b;
     switch (id) {
@@ -3396,13 +3428,9 @@ static void fav_save(void)
     if (fclose(f) == 0) MoveFileExA(tmp, fav_file, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(tmp);
 }
 /* F: the selected track (or the playing one, when a folder is selected) in or out of favorites */
-static void fav_toggle(void)
+static void fav_flip(const char *p)
 {
-    char p[PATHLEN];
     fav_load();
-    if (fsel < nents && !ents[fsel].dir) entry_path(fsel, p, sizeof p);
-    else if (loaded) snprintf(p, sizeof p, "%s", playing);
-    else return;
     for (int i = 0; i < nfav; i++)
         if (!_stricmp(favs[i], p)) {
             free(favs[i]); memmove(favs + i, favs + i + 1, (nfav - i - 1) * sizeof *favs); nfav--;
@@ -3416,6 +3444,15 @@ static void fav_toggle(void)
     fav_save();
     snprintf(status, sizeof status, "* added to favorites: %s (Shift+F opens them)", base(p));
 }
+static void fav_toggle(void)
+{
+    char p[PATHLEN];
+    if (disc_playing()) { disc_keep(); return; }          /* Discover: the playing track, kept */
+    if (fsel < nents && !ents[fsel].dir) entry_path(fsel, p, sizeof p);
+    else if (loaded) snprintf(p, sizeof p, "%s", playing);
+    else return;
+    fav_flip(p);
+}
 static void fav_open(void)
 {
     fav_load();
@@ -3426,6 +3463,438 @@ static void fav_open(void)
     scan();
     if (nfav) snprintf(status, sizeof status, "%d favorite%s - Enter plays, F removes", nfav, nfav == 1 ? "" : "s");
     else snprintf(status, sizeof status, "no favorites yet - F stars the selected track");
+}
+
+/* ---------------- Discover (Ctrl+D): endless random Modland tracks Discover hasn't played; the last 10 stay cached ---------------- */
+enum { D_ART, D_FMT, D_MIN, D_MAX, D_NEW, D_N };
+#define D_KEEP 10
+static const int disc_min_kb[] = { 0, 5, 10, 20, 50, 100 }, disc_max_kb[] = { 500, 1024, 2048, 5120, 10240, 0 };   /* 0: any size */
+static const char *disc_fmt_name[5] = { "MOD", "XM", "S3M", "IT", "others" };
+static int disc_sel, disc_fcur, disc_fmt = 15, disc_min = 2, disc_max = 2, disc_new = 1;   /* fmt bits: MOD XM S3M IT others */
+static char disc_art[1024];                          /* chosen artists, '|' between them; "" = any */
+static char disc_q[48];
+static int disc_sug[5], disc_nsug, disc_sug_sel;
+static char disc_dir[MAX_PATH], disc_heard_file[MAX_PATH];
+static char **heard; static int nheard, heard_cap, heard_loaded;
+static struct { char path[PATHLEN], mp[PATHLEN]; int ml; } dh[D_KEEP];   /* played, oldest first: file, Modland path, index entry */
+static int dhn, dhpos;
+static int disc_next = -1, disc_ready_ml = -1, disc_busy, disc_fails, disc_want, disc_stale, disc_count = -1, disc_wiped;
+static char disc_ready[PATHLEN], disc_ready_mp[PATHLEN], disc_next_mp[PATHLEN];   /* index entries are remembered by path too: */
+static int disc_gen = -1;                            /* a fresh index (Ctrl+R) renumbers them */
+static int *art_first, *art_n, nart, art_built;      /* every artist: an index entry of theirs and how many tracks */
+
+static int ml_artist(int i, const char **a)          /* "Format/Artist/..." -> Artist */
+{
+    const char *p = ml_path(i), *s = strchr(p, '/'), *e = s ? strchr(s + 1, '/') : NULL;
+    if (!e) { *a = ""; return 0; }
+    *a = s + 1; return (int)(e - s - 1);
+}
+static int disc_fmt_of(int i)
+{
+    const char *d = strrchr(ml_path(i), '.');
+    return !d ? 4 : !_stricmp(d, ".mod") ? 0 : !_stricmp(d, ".xm") ? 1 : !_stricmp(d, ".s3m") ? 2 : !_stricmp(d, ".it") ? 3 : 4;
+}
+static int art_cmp(const void *x, const void *y)
+{
+    const char *a, *b; int la = ml_artist(*(const int *)x, &a), lb = ml_artist(*(const int *)y, &b);
+    int c = _strnicmp(a, b, la < lb ? la : lb);
+    return c ? c : la - lb;
+}
+static void art_build(void)
+{
+    int n = ml_count(), *ix = malloc((n ? n : 1) * sizeof *ix);
+    free(art_first); free(art_n); art_first = art_n = NULL; nart = 0; art_built = 1;
+    if (!ix) return;
+    for (int i = 0; i < n; i++) ix[i] = i;
+    qsort(ix, n, sizeof *ix, art_cmp);
+    art_first = malloc((n ? n : 1) * sizeof *art_first); art_n = malloc((n ? n : 1) * sizeof *art_n);
+    for (int i = 0; art_first && art_n && i < n; i++)
+        if (i && !art_cmp(&ix[i], &ix[i - 1])) art_n[nart - 1]++;
+        else { art_first[nart] = ix[i]; art_n[nart++] = 1; }
+    free(ix);
+}
+
+static int heard_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static void heard_load(void)
+{
+    char app[MAX_PATH];
+    if (heard_loaded) return;
+    heard_loaded = 1;
+    if (!GetEnvironmentVariableA("APPDATA", app, MAX_PATH)) return;
+    snprintf(disc_dir, sizeof disc_dir, "%s" SEPS "kollapse", app); CreateDirectoryA(disc_dir, NULL);
+    snprintf(disc_heard_file, sizeof disc_heard_file, "%s" SEPS "kollapse" SEPS "discover.txt", app);
+    snprintf(disc_dir, sizeof disc_dir, "%s" SEPS "kollapse" SEPS "discover", app);
+    size_t n; char *t = read_file(disc_heard_file, &n);
+    for (char *ln = t ? strtok(t, "\r\n") : NULL; ln; ln = strtok(NULL, "\r\n")) {
+        if (nheard == heard_cap) { char **h = realloc(heard, (heard_cap = heard_cap * 2 + 256) * sizeof *h); if (!h) break; heard = h; }
+        heard[nheard++] = _strdup(ln);
+    }
+    free(t);
+    qsort(heard, nheard, sizeof *heard, heard_cmp);
+}
+static int is_heard(const char *p) { return nheard && bsearch(&p, heard, nheard, sizeof *heard, heard_cmp) != NULL; }
+static void heard_add(const char *p)
+{
+    if (is_heard(p)) return;
+    if (nheard == heard_cap) { char **h = realloc(heard, (heard_cap = heard_cap * 2 + 256) * sizeof *h); if (!h) return; heard = h; }
+    int at = 0;
+    while (at < nheard && strcmp(heard[at], p) < 0) at++;
+    memmove(heard + at + 1, heard + at, (nheard - at) * sizeof *heard);
+    heard[at] = _strdup(p); nheard++;
+    FILE *f = fopen(disc_heard_file, "ab");
+    if (f) { fprintf(f, "%s\n", p); fclose(f); }
+}
+
+static int disc_artist_on(const char *a, int l)      /* is this artist one of the chosen ones? */
+{
+    for (const char *s = disc_art; *s; ) {
+        const char *e = strchr(s, '|'); int n = e ? (int)(e - s) : (int)strlen(s);
+        if (n == l && !_strnicmp(s, a, l)) return 1;
+        s += n + (e != NULL);
+    }
+    return 0;
+}
+static int disc_ok(int i)                            /* does index entry i pass the filters? */
+{
+    int kb = (ml_size(i) + 1023) / 1024;
+    if (kb < disc_min_kb[disc_min] || (disc_max_kb[disc_max] && kb > disc_max_kb[disc_max])) return 0;
+    if (!(disc_fmt >> disc_fmt_of(i) & 1)) return 0;
+    if (disc_art[0]) { const char *a; int l = ml_artist(i, &a); if (!disc_artist_on(a, l)) return 0; }
+    if (i == disc_next || i == disc_ready_ml) return 0;
+    for (int k = 0; k < dhn; k++) if (dh[k].ml == i) return 0;
+    return !disc_new || !is_heard(ml_path(i));
+}
+static int disc_same_group(int a, int b)             /* same format folder and artist */
+{
+    const char *p = ml_path(a), *q = ml_path(b), *e = strchr(p, '/');
+    if (e) e = strchr(e + 1, '/');
+    int l = e ? (int)(e - p) : (int)strlen(p);
+    return !strncmp(p, q, l) && (q[l] == '/' || !q[l]);
+}
+/* a random artist first, then one of their tracks, so artists with thousands of files don't take over.
+   ponytail: an artist in two format folders counts twice; group by name if that ever matters */
+static int disc_pick(void)
+{
+    int n = ml_count(), groups = 0, last = -1;
+    for (int i = 0; i < n; i++) if (disc_ok(i)) { if (last < 0 || !disc_same_group(last, i)) groups++; last = i; }
+    if (!groups) return -1;
+    int g = (int)(((unsigned)rand() << 15 ^ (unsigned)rand()) % groups), m = 0, first = -1;
+    groups = 0; last = -1;
+    for (int i = 0; i < n; i++) if (disc_ok(i)) {
+        if (last < 0 || !disc_same_group(last, i)) groups++;
+        last = i;
+        if (groups - 1 == g) { if (first < 0) first = i; m++; }
+        else if (groups - 1 > g) break;
+    }
+    int k = rand() % m;
+    for (int i = first; i < n; i++) if (disc_ok(i) && !k--) return i;
+    return -1;
+}
+
+static void disc_sync(void)                          /* the index changed: find everything again by path */
+{
+    int g = ml_generation();
+    if (g == disc_gen) return;
+    disc_gen = g;
+    art_built = 0; disc_nsug = 0; disc_count = -1;
+    for (int k = 0; k < dhn; k++) dh[k].ml = ml_find(dh[k].mp);
+    if (disc_next >= 0) disc_next = ml_find(disc_next_mp);
+    if (disc_ready_ml >= 0 && (disc_ready_ml = ml_find(disc_ready_mp)) < 0) DeleteFileA(disc_ready);   /* gone from Modland */
+}
+
+static void disc_save(void)
+{
+    char b[16];
+    if (!ini[0]) return;
+    WritePrivateProfileStringA("discover", "artists", disc_art, ini);
+    sprintf(b, "%d", disc_fmt); WritePrivateProfileStringA("discover", "formats", b, ini);
+    sprintf(b, "%d", disc_min_kb[disc_min]); WritePrivateProfileStringA("discover", "min_kb", b, ini);
+    sprintf(b, "%d", disc_max_kb[disc_max]); WritePrivateProfileStringA("discover", "max_kb", b, ini);
+    sprintf(b, "%d", disc_new); WritePrivateProfileStringA("discover", "only_new", b, ini);
+}
+static void disc_load(void)
+{
+    if (!ini[0]) return;
+    GetPrivateProfileStringA("discover", "artists", "", disc_art, sizeof disc_art, ini);
+    disc_fmt = GetPrivateProfileIntA("discover", "formats", 15, ini) & 31;
+    if (!disc_fmt) disc_fmt = 15;
+    int mn = GetPrivateProfileIntA("discover", "min_kb", 10, ini), mx = GetPrivateProfileIntA("discover", "max_kb", 2048, ini);
+    for (int i = 0; i < 6; i++) { if (disc_min_kb[i] == mn) disc_min = i; if (disc_max_kb[i] == mx) disc_max = i; }
+    disc_new = GetPrivateProfileIntA("discover", "only_new", 1, ini) != 0;
+}
+
+static void disc_suggest(void)                       /* the 5 biggest artists whose name holds what was typed */
+{
+    disc_nsug = 0; disc_sug_sel = 0;
+    if (!art_built && ml_count()) art_build();
+    if (!disc_q[0] || !art_built) return;
+    char q[48], a[128];
+    for (int i = 0; (q[i] = (char)tolower((unsigned char)disc_q[i])); i++) {}
+    for (int i = 0; i < nart; i++) {
+        const char *s; int l = ml_artist(art_first[i], &s);
+        if (l > 127) l = 127;
+        for (int k = 0; k < l; k++) a[k] = (char)tolower((unsigned char)s[k]);
+        a[l] = 0;
+        if (!strstr(a, q) || disc_artist_on(s, l)) continue;
+        if (disc_nsug < 5) { disc_sug[disc_nsug++] = i; continue; }
+        int lo = 0;
+        for (int k = 1; k < 5; k++) if (art_n[disc_sug[k]] < art_n[disc_sug[lo]]) lo = k;
+        if (art_n[i] > art_n[disc_sug[lo]]) disc_sug[lo] = i;
+    }
+    for (int i = 1; i < disc_nsug; i++)              /* most tracks first */
+        for (int k = i; k > 0 && art_n[disc_sug[k]] > art_n[disc_sug[k - 1]]; k--) { int t = disc_sug[k]; disc_sug[k] = disc_sug[k - 1]; disc_sug[k - 1] = t; }
+}
+
+static void disc_open(void)
+{
+    ml_show();                                       /* the index, as for the search */
+    overlay = 6;
+    heard_load();
+    disc_count = -1;
+}
+
+static void disc_forget(int k)                       /* drop the oldest cached track */
+{
+    char d[PATHLEN];
+    DeleteFileA(dh[k].path);
+    snprintf(d, sizeof d, "%s", dh[k].path);
+    char *sl = strrchr(d, SEP); if (sl) { *sl = 0; RemoveDirectoryA(d); }   /* the artist folder, once empty */
+}
+static void disc_wipe(void)                          /* a new session starts with an empty cache */
+{
+    WIN32_FIND_DATAA a, f;
+    char pat[MAX_PATH * 2], sub[MAX_PATH * 2], file[MAX_PATH * 3];
+    snprintf(pat, sizeof pat, "%s" SEPS "*", disc_dir);
+    HANDLE h = FindFirstFileA(pat, &a);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (a.cFileName[0] == '.' || !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        snprintf(sub, sizeof sub, "%s" SEPS "%s", disc_dir, a.cFileName);
+        snprintf(pat, sizeof pat, "%s" SEPS "*", sub);
+        HANDLE g = FindFirstFileA(pat, &f);
+        if (g != INVALID_HANDLE_VALUE) {
+            do if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { snprintf(file, sizeof file, "%s" SEPS "%s", sub, f.cFileName); DeleteFileA(file); }
+            while (FindNextFileA(g, &f));
+            FindClose(g);
+        }
+        RemoveDirectoryA(sub);
+    } while (FindNextFileA(h, &a));
+    FindClose(h);
+}
+
+static void disc_status(int k)
+{
+    char l[256];
+    if (dh[k].ml >= 0) ml_label(dh[k].ml, l, sizeof l); else snprintf(l, sizeof l, "%s", dh[k].mp);
+    snprintf(status, sizeof status, "Discover %d/%d: %s", k + 1, dhn, l);
+}
+static void disc_play_ready(void)
+{
+    disc_want = 0;
+    if (dhn == D_KEEP) { disc_forget(0); memmove(dh, dh + 1, (D_KEEP - 1) * sizeof *dh); dhn--; }
+    snprintf(dh[dhn].path, sizeof dh[dhn].path, "%s", disc_ready);
+    snprintf(dh[dhn].mp, sizeof dh[dhn].mp, "%s", disc_ready_mp);
+    dh[dhn].ml = disc_ready_ml;
+    dhpos = dhn++;
+    disc_ready_ml = -1;
+    heard_add(dh[dhpos].mp);
+    disc_count = -1;
+    load(dh[dhpos].path);
+    if (loaded) disc_status(dhpos);
+}
+static void disc_fetch(void)
+{
+    int i = disc_pick();
+    if (i < 0) {
+        disc_want = 0;
+        disc_fails = 3;                              /* stop looking until N or a new start */
+        snprintf(status, sizeof status, "Discover: played everything that matches - Ctrl+D changes the filters");
+        return;
+    }
+    if (ml_fetch(i, disc_dir)) { disc_busy = 1; disc_next = i; disc_stale = 0; snprintf(disc_next_mp, sizeof disc_next_mp, "%s", ml_path(i)); }
+}
+static void disc_tick(void)
+{
+    disc_sync();
+    if (disc_busy) {
+        float pr; char path[MAX_PATH];
+        int s = ml_fetch_state(&pr, path, sizeof path);
+        if (s == 1) { if (disc_want) snprintf(status, sizeof status, "Discover: downloading ... %d%%", (int)(pr * 100)); return; }
+        disc_busy = 0;
+        if (s == 2 && (disc_stale || disc_next < 0)) DeleteFileA(path);   /* filters changed, or a new index dropped it */
+        else if (s == 2) { snprintf(disc_ready, sizeof disc_ready, "%s", path); snprintf(disc_ready_mp, sizeof disc_ready_mp, "%s", disc_next_mp); disc_ready_ml = disc_next; disc_fails = 0; }
+        else if (s == -1 && ++disc_fails >= 3) snprintf(status, sizeof status, "Discover: download failed: %s (N tries again)", ml_error());
+        disc_next = -1;
+        if (disc_want && disc_ready_ml >= 0) disc_play_ready();
+        return;
+    }
+    if (disc_on && disc_ready_ml < 0 && disc_fails < 3 && !ml_busy && ml_state(NULL) == ML_READY) disc_fetch();   /* the next one, ahead of time */
+}
+
+static void disc_counted(void)
+{
+    if (disc_count >= 0) return;
+    if (!art_built) art_build();
+    disc_count = 0;
+    for (int i = 0, m = ml_count(); i < m; i++) disc_count += disc_ok(i);
+}
+static void disc_start(void)
+{
+    if (ml_state(NULL) != ML_READY && !ml_count()) return;
+    disc_counted();
+    if (disc_count <= 0) return;
+    if (!disc_wiped) { disc_wipe(); disc_wiped = 1; }
+    if (disc_busy) disc_stale = 1;                   /* filters may have changed: start fresh */
+    if (disc_ready_ml >= 0) { DeleteFileA(disc_ready); disc_ready_ml = -1; }
+    disc_on = 1; disc_want = 1; disc_fails = 0;
+    overlay = 0; page = P_PLAY;
+    snprintf(status, sizeof status, "Discover: picking a track ...");
+}
+static void disc_step(int d)
+{
+    if (!discard_ok()) return;
+    if (d < 0) {
+        if (dhpos > 0) { load(dh[--dhpos].path); if (loaded) disc_status(dhpos); }
+        else snprintf(status, sizeof status, "Discover keeps the last %d tracks - this is the oldest", D_KEEP);
+        return;
+    }
+    if (dhpos < dhn - 1) { load(dh[++dhpos].path); if (loaded) disc_status(dhpos); return; }
+    disc_fails = 0;
+    if (disc_ready_ml >= 0) disc_play_ready();
+    else { disc_want = 1; snprintf(status, sizeof status, "Discover: getting the next track ..."); }
+}
+/* F in Discover: copy the track into the downloads folder and star that copy (F again unstars it) */
+static void disc_keep(void)
+{
+    char dest[PATHLEN], dir[PATHLEN];
+    snprintf(dest, sizeof dest, "%s%s", dl_dir, playing + strlen(disc_dir));
+    snprintf(dir, sizeof dir, "%s", dest);
+    char *sl = strrchr(dir, SEP); if (sl) *sl = 0;
+    ml_make_dirs(dir);
+    if (GetFileAttributesA(dest) == INVALID_FILE_ATTRIBUTES) {
+        size_t n; void *b = read_file(playing, &n);
+        FILE *f = b ? fopen(dest, "wb") : NULL;
+        int ok = f && fwrite(b, 1, n, f) == n;
+        if (f && fclose(f)) ok = 0;
+        free(b);
+        if (!ok) { DeleteFileA(dest); snprintf(status, sizeof status, "can't copy to %s", dest); return; }
+    }
+    fav_flip(dest);
+}
+static int disc_playing(void) { return disc_on && loaded && disc_dir[0] && !strncmp(playing, disc_dir, strlen(disc_dir)); }
+
+static int disc_key(int k)
+{
+    disc_sync();
+    size_t l = strlen(disc_q);
+    int d = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
+    switch (k) {
+    case K_ESC: case K_F12: case K_CTRL | 'd': overlay = 0; return 1;
+    case K_UP:                                       /* through the suggestions first, then the rows */
+        if (disc_sel == D_ART && disc_sug_sel > 0) disc_sug_sel--;
+        else if (disc_sel > 0) disc_sel--;
+        return 1;
+    case K_DOWN:
+        if (disc_sel == D_ART && disc_sug_sel < disc_nsug - 1) disc_sug_sel++;
+        else if (disc_sel < D_N - 1) disc_sel++;
+        return 1;
+    case K_TAB:  if (disc_nsug) disc_sug_sel = (disc_sug_sel + 1) % disc_nsug; return 1;
+    case K_ENTER:
+        if (disc_sel == D_ART && disc_q[0]) {        /* add the picked suggestion */
+            if (disc_nsug) {
+                const char *a; int al = ml_artist(art_first[disc_sug[disc_sug_sel]], &a);
+                size_t n = strlen(disc_art);
+                if (n + al + 2 < sizeof disc_art) snprintf(disc_art + n, sizeof disc_art - n, "%s%.*s", n ? "|" : "", al, a);
+                disc_q[0] = 0; disc_nsug = 0; disc_count = -1; disc_save();
+            }
+            return 1;
+        }
+        disc_start(); return 1;
+    case K_BACK:
+        if (disc_sel != D_ART) return 1;
+        if (l) { disc_q[l - 1] = 0; disc_suggest(); }
+        else if (disc_art[0]) { char *b = strrchr(disc_art, '|'); if (b) *b = 0; else disc_art[0] = 0; disc_count = -1; disc_save(); }
+        return 1;
+    case ' ':
+        if (disc_sel == D_ART) break;
+        d = 1;
+        if (disc_sel == D_FMT) { int nf = disc_fmt ^ (1 << disc_fcur); if (nf) disc_fmt = nf; disc_count = -1; disc_save(); return 1; }
+        break;
+    }
+    if (disc_sel == D_ART) {
+        if (k >= 32 && k < 127 && l < sizeof disc_q - 1) { disc_q[l] = (char)k; disc_q[l + 1] = 0; disc_suggest(); }
+        return 1;
+    }
+    if (!d) return 1;
+    switch (disc_sel) {
+    case D_FMT: disc_fcur = (disc_fcur + 5 + d) % 5; return 1;
+    case D_MIN: disc_min += d; if (disc_min < 0) disc_min = 0; if (disc_min > 5) disc_min = 5; break;
+    case D_MAX: disc_max += d; if (disc_max < 0) disc_max = 0; if (disc_max > 5) disc_max = 5; break;
+    case D_NEW: disc_new = !disc_new; break;
+    }
+    disc_count = -1; disc_save();
+    return 1;
+}
+
+static void disc_kb(char *out, size_t n, int kb)
+{
+    if (!kb) snprintf(out, n, "any size");
+    else if (kb >= 1024) snprintf(out, n, "%d MB", kb / 1024);
+    else snprintf(out, n, "%d KB", kb);
+}
+static const char **disc_overlay(int *n, int *sel, const char **title)
+{
+    static char lines[16][72];
+    static const char *ptr[16];
+    float pr;
+    int st = ml_state(&pr), c = 0, row[D_N];
+    disc_sync();
+    *title = "Discover   Enter start   Esc close";
+    for (int i = 0; i < 16; i++) ptr[i] = lines[i];
+    if (st == ML_INDEX && !ml_count()) { snprintf(lines[0], 72, " fetching the Modland index (once, ~6 MB) ... %d%%", (int)(pr * 100)); *n = 1; *sel = -1; return ptr; }
+    if (st == ML_FAILED) { snprintf(lines[0], 72, " couldn't get the index: %.40s", ml_error()); *n = 1; *sel = -1; return ptr; }
+    disc_counted();
+    /* artists: the chosen ones, or any */
+    row[D_ART] = c;
+    if (!disc_art[0]) snprintf(lines[c++], 72, "Artists    any");
+    else {
+        char shown[1100]; int k = 0;
+        for (const char *s = disc_art; *s && k < 1090; s++) { if (*s == '|') { shown[k++] = ','; shown[k++] = ' '; } else shown[k++] = *s; }
+        shown[k] = 0;
+        snprintf(lines[c++], 72, "Artists    %.46s%s", shown, k > 46 ? "..." : "");   /* the window draws 64 a line */
+    }
+    if (disc_sel == D_ART) {
+        snprintf(lines[c++], 72, "Add       %s_", disc_q);
+        for (int i = 0; i < disc_nsug; i++) {
+            const char *a; int al = ml_artist(art_first[disc_sug[i]], &a);
+            snprintf(lines[c++], 72, "%s       %-40.*s %5d", i == disc_sug_sel ? "->" : "  ", al < 40 ? al : 40, a, art_n[disc_sug[i]]);
+        }
+    }
+    row[D_FMT] = c;
+    { int k = snprintf(lines[c], 72, "Formats   ");
+      for (int f = 0; f < 5; f++) {
+          int on = disc_sel == D_FMT && f == disc_fcur;
+          k += snprintf(lines[c] + k, 72 - k, "%s[%c] %s%s", on ? "<" : " ", disc_fmt >> f & 1 ? 'x' : ' ', disc_fmt_name[f], on ? ">" : " ");
+      }
+      c++; }
+    char kb[24];
+    row[D_MIN] = c; disc_kb(kb, sizeof kb, disc_min_kb[disc_min]);
+    if (!disc_min_kb[disc_min]) snprintf(kb, sizeof kb, "no minimum");
+    snprintf(lines[c++], 72, "Smallest  %s %s %s", disc_sel == D_MIN ? "<" : " ", kb, disc_sel == D_MIN ? ">" : "");
+    row[D_MAX] = c; disc_kb(kb, sizeof kb, disc_max_kb[disc_max]);
+    snprintf(lines[c++], 72, "Largest   %s %s %s", disc_sel == D_MAX ? "<" : " ", kb, disc_sel == D_MAX ? ">" : "");
+    row[D_NEW] = c;
+    snprintf(lines[c++], 72, "Only new  %s %s %s", disc_sel == D_NEW ? "<" : " ", disc_new ? "skip tracks Discover has played" : "off", disc_sel == D_NEW ? ">" : "");
+    lines[c++][0] = 0;
+    snprintf(lines[c++], 72, "%d tracks match%s", disc_count, st == ML_INDEX ? "  (updating index)" : "");
+    static const char *help[D_N] = { " type a name: Up/Down pick, Enter adds, Backspace removes",
+                                     " Left/Right pick a format, Space turns it on or off",
+                                     " Left/Right: skip files smaller than this",
+                                     " Left/Right: skip files bigger than this",
+                                     " Space or Left/Right turns it on or off" };
+    snprintf(lines[c++], 72, "%s", help[disc_sel]);
+    *n = c; *sel = row[disc_sel];
+    return ptr;
 }
 
 /* ---------------- Settings page (C): every option, saved to kollapse.ini as soon as it changes ---------------- */

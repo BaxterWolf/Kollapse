@@ -16,6 +16,7 @@
 /* the index: only formats Kollapse plays. text holds "path\0" strings, lc the same lowercased */
 static char *text, *lc;
 static int *off, *sz, n_ent;
+static volatile int gen;
 static volatile int state;
 static volatile float iprog;
 static char err[160];
@@ -120,7 +121,7 @@ int ml_load_text(char *t, size_t len)
     if (!l2) { free(o); free(s); free(t); return 0; }
     for (char *a = t, *b = l2; a < w; a++, b++) *b = (char)tolower((unsigned char)*a);
     free(text); free(lc); free(off); free(sz);
-    text = t; lc = l2; off = o; sz = s; n_ent = n;
+    text = t; lc = l2; off = o; sz = s; n_ent = n; gen++;
     return n;
 }
 
@@ -171,6 +172,12 @@ static DWORD WINAPI index_thread(LPVOID arg)
 int ml_state(float *prog) { if (prog) *prog = iprog; return state; }
 const char *ml_error(void) { return err; }
 int ml_count(void) { return n_ent; }
+int ml_generation(void) { return gen; }
+int ml_find(const char *path)
+{
+    for (int i = 0; i < n_ent; i++) if (!strcmp(text + off[i], path)) return i;
+    return -1;
+}
 
 void ml_refresh(const char *cache)
 {
@@ -249,7 +256,7 @@ void ml_local_name(const char *s, char *out, size_t n)
     if (!o) snprintf(out, n, "_");
 }
 
-static void make_dirs(const char *path)          /* CreateDirectory for every level */
+void ml_make_dirs(const char *path)
 {
     char p[MAX_PATH];
     snprintf(p, sizeof p, "%s", path);
@@ -264,7 +271,7 @@ static DWORD WINAPI fetch_thread(LPVOID arg)
     void *b = http_get(furl, &n, &fprog);
     int ok = 0;
     if (b) {
-        make_dirs(fdir);
+        ml_make_dirs(fdir);
         FILE *f = fopen(fpath, "wb");
         ok = f && fwrite(b, 1, n, f) == n;
         if (f && fclose(f)) ok = 0;

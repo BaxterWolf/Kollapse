@@ -55,7 +55,7 @@ int core_vk(int vk, int ctrl, int shift);
 #endif
 int core_hook_key(const char **s);       /* test hook: parse one KOLLAPSE_KEYS token, advance *s */
 /* control characters the core understands (Ctrl+C L N O Q R S T V X Z); renderers pass these through */
-static inline int core_ctrl_char(int c) { return c == 3 || c == 5 || c == 6 || c == 10 || c == 12 || c == 14 || c == 15 || c == 16 || c == 17 || c == 18 || c == 19 || c == 20 || c == 22 || c == 24 || c == 26; }
+static inline int core_ctrl_char(int c) { return c == 3 || c == 4 || c == 5 || c == 6 || c == 10 || c == 12 || c == 14 || c == 15 || c == 16 || c == 17 || c == 18 || c == 19 || c == 20 || c == 22 || c == 24 || c == 26; }
 
 /* pages shown in the lower half; the top half (info, scopes, lists) stays */
 enum { P_PLAY, P_EDIT, P_SAMPLE, P_INSTR, P_MESSAGE, P_SPECTRUM, P_SONG, P_CONFIG };

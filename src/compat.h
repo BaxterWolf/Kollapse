@@ -128,6 +128,7 @@ static inline BOOL GetFileAttributesExA(const char *p, int lvl, WIN32_FILE_ATTRI
 static inline long CompareFileTime(const FILETIME *a, const FILETIME *b) { return a->t < b->t ? -1 : a->t > b->t; }
 static inline BOOL CreateDirectoryA(const char *p, void *sec) { (void)sec; return mkdir(p, 0755) == 0; }
 static inline BOOL DeleteFileA(const char *p) { return unlink(p) == 0; }
+static inline BOOL RemoveDirectoryA(const char *p) { return rmdir(p) == 0; }
 static inline BOOL MoveFileExA(const char *a, const char *b, DWORD f) { (void)f; return rename(a, b) == 0; }
 static inline BOOL SetCurrentDirectoryA(const char *p) { return chdir(p) == 0; }
 static inline DWORD GetCurrentDirectoryA(DWORD n, char *out) { return getcwd(out, n) ? (DWORD)strlen(out) : 0; }

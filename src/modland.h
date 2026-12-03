@@ -10,6 +10,8 @@ const char *ml_error(void);                 /* why the last index fetch or downl
 void ml_open(const char *cache);            /* load the cached index, or fetch it if there is none */
 void ml_refresh(const char *cache);         /* fetch a fresh index (keeps the old one until it's in) */
 int  ml_count(void);
+int  ml_generation(void);                   /* goes up each time a new index replaces the old one */
+int  ml_find(const char *path);             /* the entry with this path, -1 if the index has none */
 int  ml_search(const char *query, int *out, int max);   /* all words must match; returns how many found (<= max) */
 const char *ml_path(int i);                 /* "Fasttracker 2/Ghidorah/aftershock!.xm" */
 int  ml_size(int i);
@@ -22,5 +24,6 @@ int  ml_fetch_state(float *prog, char *path, size_t n);   /* 0 idle, 1 busy, 2 d
 /* helpers, exposed for tests */
 void ml_url(const char *path, char *out, size_t n);       /* https://ftp.modland.com/pub/modules/<percent-encoded path> */
 void ml_local_name(const char *s, char *out, size_t n);  /* safe file/folder name */
+void ml_make_dirs(const char *path);                      /* create every missing folder on the way */
 int  ml_load_text(char *text, size_t len);                /* take ownership of an allmods.txt-style buffer */
 #endif
