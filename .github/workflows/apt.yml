@@ -1,0 +1,61 @@
+name: Apt repository
+
+# after each release: the newest .deb as a signed apt repository on GitHub Pages
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the newest .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir site
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'kollapse_*_amd64.deb' --dir site
+          ls site
+      - name: Index and sign
+        env:
+          KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::the APT_SIGNING_KEY secret is missing"; exit 1; }
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils >/dev/null
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$KEY" | gpg --batch --import
+          cd site
+          dpkg-scanpackages --multiversion . /dev/null > Packages
+          gzip -k9 Packages
+          apt-ftparchive -o APT::FTPArchive::Release::Origin=Kollapse -o APT::FTPArchive::Release::Label=Kollapse \
+            -o APT::FTPArchive::Release::Suite=stable -o APT::FTPArchive::Release::Architectures=amd64 release . > Release
+          gpg --batch --yes --clearsign -o InRelease Release
+          gpg --batch --yes -abs -o Release.gpg Release
+          gpg --export > kollapse.gpg                      # the public key users add
+          cat Release
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

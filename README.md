@@ -167,12 +167,17 @@ gh attestation verify Kollapse-Linux-x86_64.tar.gz --repo BaxterWolf/Kollapse
 
 ### Linux
 
-On Debian, Ubuntu and Mint, download the `.deb` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
-and install it with apt, which also installs what it needs:
+On Debian, Ubuntu and Mint, add Kollapse's apt repository once. After that `sudo apt upgrade` brings
+new versions along with everything else:
 
 ```bash
-sudo apt install ./kollapse_*_amd64.deb
+sudo wget -qO /usr/share/keyrings/kollapse.gpg https://baxterwolf.github.io/Kollapse/kollapse.gpg
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/kollapse.gpg] https://baxterwolf.github.io/Kollapse ./" | sudo tee /etc/apt/sources.list.d/kollapse.list
+sudo apt update && sudo apt install kollapse
 ```
+
+Or install one version by hand: download the `.deb` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
+and run `sudo apt install ./kollapse_*_amd64.deb`.
 
 On other distributions, download `Kollapse-Linux-x86_64.tar.gz`, unpack it, and copy the two programs to
 `~/.local/bin`:
