@@ -1,0 +1,15 @@
+PackageIdentifier: BaxterWolf.Kollapse
+PackageVersion: 1.2.1
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: Kollapse\kollapse.exe
+  PortableCommandAlias: kollapse
+- RelativeFilePath: Kollapse\kollapsew.exe
+  PortableCommandAlias: kollapsew
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/BaxterWolf/Kollapse/releases/download/v1.2.1/Kollapse-Windows.zip
+  InstallerSha256: B747C8CB6DC62504A2BDE656F61C5B90E1283C0EBBD77161C07E44C27F7EAC3F
+ManifestType: installer
+ManifestVersion: 1.6.0

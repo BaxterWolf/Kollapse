@@ -27,6 +27,12 @@ static inline void p8(out_t *o, int v)  { unsigned char c = (unsigned char)v; pu
 static inline void p16(out_t *o, int v) { p8(o, v); p8(o, v >> 8); }
 static inline void p32(out_t *o, long v) { p16(o, (int)(v & 0xffff)); p16(o, (int)(v >> 16)); }
 static inline void pstr(out_t *o, const char *s, int n) { int i = 0; for (; i < n && s && s[i]; i++) p8(o, s[i]); for (; i < n; i++) p8(o, 0); }
+static inline void pname(out_t *o, const char *s, int n)   /* song title at offset 0: never another format's magic */
+{
+    size_t at = o->n;
+    pstr(o, s, n);
+    if (!o->bad && (!memcmp(o->b + at, "IMPM", 4) || (n >= 17 && !memcmp(o->b + at, "Extended Module: ", 17)))) o->b[at] |= 0x20;
+}
 static inline void align16(out_t *o) { while (o->n & 15) p8(o, 0); }
 static inline void set16(out_t *o, size_t at, int v) { if (!o->bad) { o->b[at] = (unsigned char)v; o->b[at + 1] = (unsigned char)(v >> 8); } }
 static inline void set32(out_t *o, size_t at, long v) { set16(o, at, (int)(v & 0xffff)); set16(o, at + 2, (int)(v >> 16)); }
@@ -58,13 +64,24 @@ static inline void lost_list(char *lost, size_t n, int why, const char *const *n
         if (why & (1 << b)) { size_t l = strlen(lost); snprintf(lost + l, n - l, "%s%s", l ? ", " : "", names[b]); }
 }
 
-/* the original, read again: unchanged parts are written back as their own bytes */
+/* a sample's loop inside its data, 0 if none: samples libxmp didn't read keep the file's raw loop values */
+static inline int smp_loop(const struct xmp_sample *s, int *ls, int *le)
+{
+    *ls = s->lps < 0 ? 0 : s->lps; *le = s->lpe > s->len ? s->len : s->lpe;
+    if (s->data && s->flg & XMP_SAMPLE_LOOP && *ls < *le) return 1;
+    *ls = *le = 0;
+    return 0;
+}
+
+/* the original, read again: unchanged parts are written back as their own bytes.
+   type: the libxmp loader that must read it, so its bytes are laid out the way the writer expects */
 typedef struct { xmp_context c; const struct xmp_module *m; const unsigned char *b; size_t n; } ref_t;
-static inline void ref_open(ref_t *r, const unsigned char *orig, size_t n)
+static inline void ref_open(ref_t *r, const unsigned char *orig, size_t n, const char *type)
 {
     struct xmp_module_info mi;
+    struct xmp_test_info ti;
     memset(r, 0, sizeof *r);
-    if (!orig || !n) return;
+    if (!orig || !n || xmp_test_module_from_memory(orig, (long)n, &ti) || strcmp(ti.type, type)) return;
     r->c = xmp_create_context();
     if (xmp_load_module_from_memory(r->c, (void *)orig, (long)n) == 0) { xmp_get_module_info(r->c, &mi); r->m = mi.mod; r->b = orig; r->n = n; }
 }
@@ -80,8 +97,9 @@ static inline int same_smp(const struct xmp_module *a, const struct xmp_module *
     if (!a || !b || i >= a->smp || i >= b->smp) return 0;
     const struct xmp_sample *s = &a->xxs[i], *t = &b->xxs[i];
     if (s->len != t->len || s->lps != t->lps || s->lpe != t->lpe || s->flg != t->flg || strcmp(s->name, t->name)) return 0;
-    int by = s->len * (s->flg & XMP_SAMPLE_16BIT ? 2 : 1) * (s->flg & XMP_SAMPLE_STEREO ? 2 : 1);
-    return !s->data == !t->data && (!s->data || !memcmp(s->data, t->data, by));
+    if (!s->data != !t->data) return 0;
+    if (!s->data) return 1;                               /* len of an unread sample is whatever the file said */
+    return !memcmp(s->data, t->data, (size_t)s->len * (s->flg & XMP_SAMPLE_16BIT ? 2 : 1) * (s->flg & XMP_SAMPLE_STEREO ? 2 : 1));
 }
 static inline int same_ins(const struct xmp_module *a, const struct xmp_module *b, int i)
 {
@@ -103,6 +121,8 @@ static inline int same_ord(const struct xmp_module *a, const struct xmp_module *
 {
     return a && b && a->len == b->len && a->rst == b->rst && !memcmp(a->xxo, b->xxo, a->len);
 }
+static inline int vol64(int v) { return v < 0 ? 0 : v > 64 ? 64 : v; }   /* loaders can leave a volume negative */
+static inline int fits(size_t at, size_t len, size_t n) { return at <= n && len <= n - at; }   /* no wrap with a 32-bit size_t */
 static inline unsigned rd16(const unsigned char *p) { return p[0] | p[1] << 8; }
 static inline unsigned long rd32(const unsigned char *p) { return p[0] | p[1] << 8 | (unsigned long)p[2] << 16 | (unsigned long)p[3] << 24; }
 #endif

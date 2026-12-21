@@ -78,7 +78,8 @@ plays.
 
 `F2` opens the pattern editor. Notes are entered with the FT2 piano layout, and notes struck together
 are placed in adjacent channels. During playback, entered notes go to the row being played. `Ctrl+R`
-switches to jam mode, in which keys play notes without recording them.
+switches to jam mode, in which keys play notes without recording them. With the cursor on an effect or
+volume command, the bar at the bottom says what it does, for example `EC1: cut the note at tick 1`.
 
 The editor also provides:
 
@@ -117,6 +118,10 @@ The menu's Save as XM / S3M / IT / MOD converts between them:
 `C` opens the settings page. It covers the colour theme (Kollapse, Amiga, Amber, Phosphor, Midnight,
 Paper, Mono), fade length, silence skip, interpolation, stereo width, autosave interval and the download
 folder. Settings are stored in `%APPDATA%\kollapse.ini`.
+
+While the Discord app is running, Kollapse shows the song you're playing as your Discord status, with
+the artist for anything downloaded from Modland. It only talks to the Discord app on your own computer.
+The Discord status setting turns it off.
 
 ## Install
 
@@ -157,12 +162,20 @@ gh attestation verify Kollapse-Linux-x86_64.tar.gz --repo BaxterWolf/Kollapse
 | `kollapse pack.zip` | open a zip of modules |
 | `kollapse -l` | go back to the last folder |
 | `kollapse --text` | text characters instead of pixel graphics |
+| `kollapse --render <track or folder>` | save each module as a WAV beside it |
 | `kollapse --version` | which version this is |
 
 ### Linux
 
-Download `Kollapse-Linux-x86_64.tar.gz` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest),
-unpack it, and copy the two programs to `~/.local/bin`:
+On Debian, Ubuntu and Mint, download the `.deb` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
+and install it with apt, which also installs what it needs:
+
+```bash
+sudo apt install ./kollapse_*_amd64.deb
+```
+
+On other distributions, download `Kollapse-Linux-x86_64.tar.gz`, unpack it, and copy the two programs to
+`~/.local/bin`:
 
 ```bash
 tar -xzf Kollapse-Linux-x86_64.tar.gz

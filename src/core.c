@@ -9,6 +9,7 @@
 #ifndef _WIN32
 #include "mpris.h"
 #endif
+#include "discord.h"
 #ifdef _WIN32
 #include <mmsystem.h>
 #else
@@ -110,7 +111,7 @@ static const struct { const char *name; unsigned c[16]; unsigned logo, bg; } the
 };
 #define NTHEMES (int)(sizeof themes / sizeof *themes)
 unsigned core_pal[18];
-static int theme, skip_secs = 4, subsongs = 1, interp = 2, stereo = 70, autosave_min = 1, pixel_fit;
+static int theme, skip_secs = 4, subsongs = 1, interp = 2, stereo = 70, autosave_min = 1, pixel_fit, discord_on = 1;
 int core_pixel_fit(void) { return pixel_fit; }
 int core_pixel_mode;
 /* the banner gradient (8 bands, dark -> light -> dark) and letter shades (5 rows) in the theme's colour */
@@ -167,6 +168,7 @@ static void   disc_open(void);
 static void   disc_tick(void);
 static int    disc_key(int k);
 static int    disc_playing(void);
+static void   presence(void);
 static void   disc_keep(void);
 static const char **disc_overlay(int *n, int *sel, const char **title);
 static void   fav_toggle(void);
@@ -508,6 +510,7 @@ static void save_settings(void)
     sprintf(b, "%d", stereo);       WritePrivateProfileStringA("kollapse", "stereo", b, ini);
     sprintf(b, "%d", autosave_min); WritePrivateProfileStringA("kollapse", "autosave", b, ini);
     sprintf(b, "%d", pixel_fit);    WritePrivateProfileStringA("kollapse", "pixel_fit", b, ini);
+    sprintf(b, "%d", discord_on);   WritePrivateProfileStringA("kollapse", "discord", b, ini);
     WritePrivateProfileStringA("kollapse", "theme", themes[theme].name, ini);
     if (dl_dir[0]) WritePrivateProfileStringA("kollapse", "downloads", dl_dir, ini);
     if (dirname[0]) WritePrivateProfileStringA("kollapse", "lastdir", dirname, ini);
@@ -537,6 +540,7 @@ static void load_settings(void)
     stereo       = GetPrivateProfileIntA("kollapse", "stereo", 70, ini);
     autosave_min = GetPrivateProfileIntA("kollapse", "autosave", 1, ini);
     pixel_fit    = GetPrivateProfileIntA("kollapse", "pixel_fit", 0, ini) % 3;
+    discord_on   = GetPrivateProfileIntA("kollapse", "discord", 1, ini) != 0;
     char tn[32];
     GetPrivateProfileStringA("kollapse", "theme", "Kollapse", tn, sizeof tn, ini);
     for (int i = 0; i < NTHEMES; i++) if (!_stricmp(tn, themes[i].name)) theme = i;
@@ -910,6 +914,7 @@ void core_update(double dt)
     case 4: stop(); break;
     }
     media_cmd = 0;
+    presence();
     if (loaded && state == 1 && page == P_EDIT) { epat = fi.pattern; erow = fi.row; }   /* editor follows playback */
     float rel = (float)exp(-dt * 10);                      /* VU: instant attack, ~100 ms release */
     for (int c = 0; c < XMP_MAX_CHANNELS; c++) {
@@ -2121,6 +2126,104 @@ void core_click_list(int id, int vis_row, int rows)
 }
 
 /* ---------------- queries ---------------- */
+/* what an effect does, in words (libxmp's types, so XM, S3M, IT and MOD read the same) */
+static int fx_desc(int t, int p, char *b)
+{
+    int x = p >> 4, y = p & 15;
+    const char *s = NULL;
+    switch (t) {
+    case 0x00: case 0xb4: if (!p) return 0; sprintf(b, "arpeggio: the note, +%d and +%d semitones", x, y); return 1;
+    case 0x01: sprintf(b, "slide pitch up, speed %d", p); return 1;
+    case 0x02: sprintf(b, "slide pitch down, speed %d", p); return 1;
+    case 0x03: sprintf(b, "slide to this note, speed %d", p); return 1;
+    case 0x04: sprintf(b, "vibrato: speed %d, depth %d", x, y); return 1;
+    case 0xac: sprintf(b, "fine vibrato: speed %d, depth %d", x, y); return 1;
+    case 0x05: s = "keep sliding to the note, plus a volume slide"; break;
+    case 0x06: s = "keep the vibrato, plus a volume slide"; break;
+    case 0x07: sprintf(b, "tremolo: speed %d, depth %d", x, y); return 1;
+    case 0x08: sprintf(b, "panning %d (0 left, 128 middle, 255 right)", p); return 1;
+    case 0x09: sprintf(b, "start the sample at %d", p * 256); return 1;
+    case 0x0a: case 0xa4:
+        if (!p) s = "volume slide, same speed as before";
+        else if (y == 15 && x) sprintf(b, "fine volume up %d", x);
+        else if (x == 15 && y) sprintf(b, "fine volume down %d", y);
+        else if (x) sprintf(b, "volume up %d a tick", x);
+        else sprintf(b, "volume down %d a tick", y);
+        break;
+    case 0x0b: sprintf(b, "jump to order %d", p); return 1;
+    case 0x0c: sprintf(b, "volume %d", p); return 1;
+    case 0x0d: sprintf(b, "next pattern, from row %d", x * 10 + y); return 1;
+    case 0x8e: sprintf(b, "next pattern, from row %d", p); return 1;
+    case 0x0f: if (p < 0x20) sprintf(b, "speed %d ticks a row", p); else sprintf(b, "tempo %d BPM", p); return 1;
+    case 0xa3: sprintf(b, "speed %d ticks a row", p); return 1;
+    case 0xab: case 0x87: if (p >= 0x20) sprintf(b, "tempo %d BPM", p); else sprintf(b, "tempo %s %d a tick", x ? "up" : "down", y); return 1;
+    case 0x10: sprintf(b, "global volume %d", p); return 1;
+    case 0x11: sprintf(b, "global volume %s %d a tick", x ? "up" : "down", x ? x : y); return 1;
+    case 0x14: sprintf(b, "key off at tick %d", p); return 1;
+    case 0x15: sprintf(b, "jump the envelopes to tick %d", p); return 1;
+    case 0x19: case 0x89: sprintf(b, "pan slide %s %d", x ? "right" : "left", x ? x : y); return 1;
+    case 0x1b: sprintf(b, "retrigger every %d ticks, volume change %d", y, x); return 1;
+    case 0x1d: sprintf(b, "tremor: on %d ticks, off %d", x + 1, y + 1); return 1;
+    case 0x21: sprintf(b, "extra fine slide %s %d", x == 1 ? "up" : "down", y); return 1;
+    case 0x80: sprintf(b, "channel volume %d", p); return 1;
+    case 0x81: sprintf(b, "channel volume %s %d", x ? "up" : "down", x ? x : y); return 1;
+    case 0x84: sprintf(b, "filter cutoff %d", p); return 1;
+    case 0x85: sprintf(b, "filter resonance %d", p); return 1;
+    case 0x88: sprintf(b, "delay the row %d ticks", p); return 1;
+    case 0x8a: sprintf(b, "panbrello: speed %d, depth %d", x, y); return 1;
+    case 0x8c: sprintf(b, "sample offset high part %d", p); return 1;
+    case 0x8d: s = "surround"; break;
+    case 0x8f: s = "play the sample backwards"; break;
+    case 0x83: s = p == 0 ? "cut the old notes" : p == 1 ? "release the old notes" : p == 2 ? "fade the old notes"
+                 : "what happens to old notes (new note action)"; break;
+    case 0xb5: sprintf(b, "pan slide %s %d", x ? "left" : "right", x ? x : y); return 1;
+    case 0xc0: sprintf(b, "volume up %d a tick", p); return 1;
+    case 0xc1: sprintf(b, "volume down %d a tick", p); return 1;
+    case 0xc2: sprintf(b, "fine volume up %d", p); return 1;
+    case 0xc3: sprintf(b, "fine volume down %d", p); return 1;
+    case 0x0e:
+        switch (x) {
+        case 0x1: sprintf(b, "fine slide up %d", y); return 1;
+        case 0x2: sprintf(b, "fine slide down %d", y); return 1;
+        case 0x3: s = y ? "slides go by semitones" : "slides are smooth"; break;
+        case 0x4: s = "vibrato waveform"; break;
+        case 0x5: sprintf(b, "finetune %d", y); return 1;
+        case 0x6: if (y) sprintf(b, "loop back %d times", y); else s = "loop starts here"; break;
+        case 0x7: s = "tremolo waveform"; break;
+        case 0x8: sprintf(b, "panning %d of 15", y); return 1;
+        case 0x9: sprintf(b, "retrigger every %d ticks", y); return 1;
+        case 0xa: sprintf(b, "fine volume up %d", y); return 1;
+        case 0xb: sprintf(b, "fine volume down %d", y); return 1;
+        case 0xc: sprintf(b, "cut the note at tick %d", y); return 1;
+        case 0xd: sprintf(b, "delay the note %d ticks", y); return 1;
+        case 0xe: sprintf(b, "hold the row for %d more rows", y); return 1;
+        default: return 0;
+        }
+        break;
+    default: return 0;
+    }
+    if (s) strcpy(b, s);
+    return 1;
+}
+
+/* editor hint bar: what the effect or volume command under the cursor does */
+static int fx_hint(char *b)
+{
+    if (!loaded) return 0;
+    struct xmp_event *e = ev_at(view_pat(), erow, ech);
+    char d[80];
+    if (!e) return 0;
+    if (ecol == 3 || ecol == 4) {
+        if (e->vol) snprintf(d, sizeof d, "volume %d", e->vol - 1);
+        else if (!e->f2t || !fx_desc(e->f2t, e->f2p, d)) return 0;
+    } else if (ecol >= 5) {
+        if (!(e->fxt || e->fxp) || !fx_desc(e->fxt, e->fxp, d)) return 0;
+    } else return 0;
+    char cell[14]; core_cell(erow, ech, cell);
+    snprintf(b, 128, "%.*s: %s   F2 Back  ^Z Undo", ecol < 5 ? 2 : 3, ecol < 5 ? cell + 7 : cell + 10, d);
+    return 1;
+}
+
 static void fmt_time(char *b, int ms) { sprintf(b, "%02d:%02d", ms / 60000, ms / 1000 % 60); }
 
 const char *core_field(int id, char *b)
@@ -2137,7 +2240,8 @@ const char *core_field(int id, char *b)
     case F_VOL: sprintf(b, "%d%%", volume); return b;
     case F_HINTS:
         switch (page) {
-        case P_EDIT:     return "F2 Back  Enter Play  Shift+Enter Loop  ^R Rec/Jam  \\ Solo  [ ] Oct  Shift+arrows Block  ^C/X/V  ^J Interp  ^Z Undo";
+        case P_EDIT:     if (fx_hint(b)) return b;
+                         return "F2 Back  Enter Play  Shift+Enter Loop  ^R Rec/Jam  \\ Solo  [ ] Oct  Shift+arrows Block  ^C/X/V  ^J Interp  ^Z Undo";
         case P_SAMPLE:   return "F3 Back  Up/Dn Field  Left/Right Change  Tab Sample  Enter Name  Shift+Enter Ins name  ^X ^T ^R ^L Tools  ^Z Undo";
         case P_INSTR:    return "F4 Back  Tab: vol env / pan env / keymap / vibrato  Left/Right Point  Up/Dn Value  Ins/Del  E S B N O  Enter Play";
         case P_MESSAGE:  return "F9 Back  Up/Down PgUp/PgDn Scroll  Esc Back";
@@ -2415,7 +2519,7 @@ static const struct xmp_sample *cur_sample(int *sid)
 static int text_sel = -1;
 int core_text_sel(void) { return text_sel; }
 
-const char **core_text(int rows, int *n, int *first)
+const char **core_text(int rows, int cols, int *n, int *first)
 {
     tn = tpos = 0;
     *first = 0;
@@ -2428,14 +2532,25 @@ const char **core_text(int rows, int *n, int *first)
         tadd("%s - %d channels, %d patterns, %d orders, %d instruments, %d samples", m->type, m->chn, m->pat, m->len, m->ins, m->smp);
         if (mi.comment && mi.comment[0]) {
             tadd(""); tadd("-- song message --");
-            char line[256]; int L = 0;
+            if (cols > 255) cols = 255;
+            if (cols < 20) cols = 20;
+            char line[256]; int L = 0, row = strstr(m->type, "669") ? 36 : 0;   /* 669: three 36-char rows, no breaks */
             for (const char *c = mi.comment; ; c++) {
-                if (!*c || *c == '\r' || *c == '\n' || L >= 120) {
+                if (row && c > mi.comment && (c - mi.comment) % row == 0 && *c) { line[L] = 0; tadd("%s", line); L = 0; }
+                if (!*c || *c == '\r' || *c == '\n') {
                     line[L] = 0; tadd("%s", line); L = 0;
                     if (!*c) break;
                     if (*c == '\r' && c[1] == '\n') c++;
-                    if (*c != '\r' && *c != '\n') line[L++] = *c;
-                } else line[L++] = *c;
+                    continue;
+                }
+                if (L >= cols) {                           /* wrap at a space to fit the screen */
+                    int s = L; while (s > cols / 2 && line[s - 1] != ' ') s--;
+                    if (s == cols / 2) s = L;
+                    line[L] = 0; char rest[256]; strcpy(rest, line + s);
+                    line[s] = 0; tadd("%s", line);
+                    L = (int)strlen(strcpy(line, rest));
+                }
+                line[L++] = *c;
             }
         }
         tadd(""); tadd("-- instruments --");
@@ -3226,12 +3341,12 @@ static volatile int export_done;                           /* 1 ok, -1 failed: c
 static char export_path[PATHLEN];
 static void *export_buf; static size_t export_len; static int export_secs;
 
-static DWORD WINAPI export_thread(LPVOID arg)
+/* a loaded module to a 16-bit stereo WAV, with playback's ending; returns the seconds written or -1 */
+static int render_wav(xmp_context c, const char *path, volatile float *prog)
 {
-    xmp_context c = xmp_create_context();
     int ok = 0; unsigned long bytes = 0;
-    FILE *f = fopen(export_path, "wb");
-    if (f && xmp_load_module_from_memory(c, export_buf, (long)export_len) == 0 && xmp_start_player(c, RATE, 0) == 0) {
+    FILE *f = fopen(path, "wb");
+    if (f && xmp_start_player(c, RATE, 0) == 0) {
         static short buf[4096 * 2];
         struct xmp_frame_info inf;
         unsigned char h[44] = { 0 };
@@ -3251,7 +3366,7 @@ static DWORD WINAPI export_thread(LPVOID arg)
                 for (int k = 0; k < 4096; k++) { float g = g0 + (g1 - g0) * k / 4096; buf[k * 2] = (short)(buf[k * 2] * g); buf[k * 2 + 1] = (short)(buf[k * 2 + 1] * g); }
             g0 = g1;
             fwrite(buf, 1, sizeof buf, f); bytes += sizeof buf;
-            export_prog = inf.total_time > 0 ? (float)inf.time / inf.total_time : 0;
+            if (prog) *prog = inf.total_time > 0 ? (float)inf.time / inf.total_time : 0;
         }
         unsigned long riff = 36 + bytes, rate = RATE, brate = RATE * 4;
         memcpy(h, "RIFF", 4); memcpy(h + 4, &riff, 4); memcpy(h + 8, "WAVEfmt ", 8);
@@ -3259,15 +3374,76 @@ static DWORD WINAPI export_thread(LPVOID arg)
         memcpy(h + 36, "data", 4); memcpy(h + 40, &bytes, 4);
         fseek(f, 0, SEEK_SET); fwrite(h, 1, 44, f);
         ok = !ferror(f);
-        xmp_end_player(c); xmp_release_module(c);
+        xmp_end_player(c);
     }
     if (f && fclose(f)) ok = 0;
+    if (!ok && f) DeleteFileA(path);
+    return ok ? (int)(bytes / (RATE * 4)) : -1;
+}
+
+static DWORD WINAPI export_thread(LPVOID arg)
+{
+    (void)arg;
+    xmp_context c = xmp_create_context();
+    int secs = -1;
+    if (xmp_load_module_from_memory(c, export_buf, (long)export_len) == 0) {
+        secs = render_wav(c, export_path, &export_prog);
+        xmp_release_module(c);
+    }
     xmp_free_context(c);
     free(export_buf); export_buf = NULL;
-    export_secs = (int)(bytes / (RATE * 4));
-    export_done = ok ? 1 : -1;
+    export_secs = secs;
+    export_done = secs >= 0 ? 1 : -1;
     exporting = 0;
     return 0;
+}
+
+/* kollapse --render <files or folders>: each module to a WAV beside it. Returns the exit code */
+static int render_one(const char *in, int keep_ext)
+{
+    char out[PATHLEN]; snprintf(out, sizeof out, "%s", in);
+    char *dot = strrchr(out, '.'), *sl = strrchr(out, SEP);
+    if (!keep_ext && dot && (!sl || dot > sl) && has_ext(out, MOD_EXTS)) *dot = 0;
+    strncat(out, ".wav", sizeof out - strlen(out) - 1);
+    xmp_context c = xmp_create_context();
+    int secs = -1;
+    if (xmp_load_module(c, (char *)in) == 0) { secs = render_wav(c, out, NULL); xmp_release_module(c); }
+    xmp_free_context(c);
+    if (secs < 0) { fprintf(stderr, "%s: can't render\n", in); return 1; }
+    printf("%s  %d:%02d\n", out, secs / 60, secs % 60);
+    return 0;
+}
+int core_render(int argc, char **argv)
+{
+    int bad = 0, n = 0;
+    load_settings();                                       /* the fade length */
+    for (int i = 0; i < argc; i++) {
+        DWORD a = GetFileAttributesA(argv[i]);
+        if (a == INVALID_FILE_ATTRIBUTES) { fprintf(stderr, "%s: not found\n", argv[i]); bad = 1; continue; }
+        if (!(a & FILE_ATTRIBUTE_DIRECTORY)) { bad |= render_one(argv[i], 0); n++; continue; }
+        char pat[PATHLEN], f[PATHLEN]; WIN32_FIND_DATAA fd;
+        snprintf(pat, sizeof pat, "%s" SEPS "*", argv[i]);
+        HANDLE h = FindFirstFileA(pat, &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || !is_module(fd.cFileName) || is_zipmod(fd.cFileName)) continue;
+            snprintf(f, sizeof f, "%s" SEPS "%s", argv[i], fd.cFileName);
+            int twin = 0;                                  /* song.xm and song.mod: keep the extensions apart */
+            const char *dot = strrchr(fd.cFileName, '.');
+            size_t stem = dot ? (size_t)(dot - fd.cFileName) + 1 : 0;   /* "song." */
+            WIN32_FIND_DATAA t;
+            HANDLE th = stem ? FindFirstFileA(pat, &t) : INVALID_HANDLE_VALUE;
+            if (th != INVALID_HANDLE_VALUE) {
+                do twin = _stricmp(t.cFileName, fd.cFileName) && !_strnicmp(t.cFileName, fd.cFileName, stem) && is_module(t.cFileName);
+                while (!twin && FindNextFileA(th, &t));
+                FindClose(th);
+            }
+            bad |= render_one(f, twin); n++;
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    if (!n && !bad) { fprintf(stderr, "no modules there\n"); bad = 1; }
+    return bad;
 }
 static void export_wav(void)
 {
@@ -3787,6 +3963,48 @@ static void disc_keep(void)
 }
 static int disc_playing(void) { return disc_on && loaded && disc_dir[0] && !strncmp(playing, disc_dir, strlen(disc_dir)); }
 
+/* Discord status: the song, and its artist when it came from Modland (dl_dir or discover / artist / file) */
+static void presence(void)
+{
+    static int hooked = -1;
+    if (hooked < 0) hooked = getenv("KOLLAPSE_KEYS") != NULL;   /* test runs stay off Discord */
+    if (hooked) return;
+    static DWORD edit_since; static int was_editing;
+    int editing = loaded && (page == P_EDIT || page == P_SAMPLE || page == P_INSTR || page == P_SONG);
+    if (editing && !was_editing) edit_since = GetTickCount();
+    was_editing = editing;
+    char song[XMP_NAME_SIZE + 1];                          /* the title ends at a wide gap (669 names run into the message) */
+    if (loaded) {
+        snprintf(song, sizeof song, "%s", mi.mod->name[0] ? mi.mod->name : base(playing));
+        char *gap = strstr(song, "   "); if (gap && gap > song) *gap = 0;
+    }
+    if (editing) {
+        char what[XMP_NAME_SIZE + 16], how[80];
+        snprintf(what, sizeof what, "Editing %s", song);
+        snprintf(how, sizeof how, "%s, %d channels", fmt_ext(own_fmt()) + 1, mi.mod->chn);
+        for (char *c = how; *c != ','; c++) *c = (char)toupper((unsigned char)*c);
+        discord_set(discord_on, what, how, 2, (int)(GetTickCount() - edit_since), 0);
+        return;
+    }
+    if (!loaded || !state) { discord_set(discord_on, "", "", 0, 0, 0); return; }
+    char by[160] = "", dir[MAX_PATH];
+    snprintf(dir, sizeof dir, "%s", playing);
+    char *slash = strrchr(dir, SEP);
+    if (slash) {
+        *slash = 0;
+        char *up = strrchr(dir, SEP);
+        if (up && ((dl_dir[0] && (size_t)(up - dir) == strlen(dl_dir) && !_strnicmp(dir, dl_dir, up - dir))
+                || (disc_dir[0] && (size_t)(up - dir) == strlen(disc_dir) && !_strnicmp(dir, disc_dir, up - dir))))
+            snprintf(by, sizeof by, "by %s", up + 1);
+    }
+    if (!by[0]) {                                          /* not from Modland: say the format, "XM module" */
+        const char *e = strrchr(base(playing), '.');
+        snprintf(by, sizeof by, "%s module", e ? e + 1 : mi.mod->type);
+        for (char *c = by; *c != ' '; c++) *c = (char)toupper((unsigned char)*c);
+    }
+    discord_set(discord_on, song, by, state == 1, fi.time, fi.total_time);
+}
+
 static int disc_key(int k)
 {
     disc_sync();
@@ -3902,7 +4120,7 @@ static const char **disc_overlay(int *n, int *sel, const char **title)
 }
 
 /* ---------------- Settings page (C): every option, saved to kollapse.ini as soon as it changes ---------------- */
-enum { S_VOL, S_SHUF, S_REP, S_FADE, S_SKIP, S_SUBS, S_THEME, S_FIT, S_INTERP, S_STEREO, S_AUTOSAVE, S_DL, S_N };
+enum { S_VOL, S_SHUF, S_REP, S_FADE, S_SKIP, S_SUBS, S_THEME, S_FIT, S_INTERP, S_STEREO, S_AUTOSAVE, S_DL, S_DISCORD, S_N };
 static int cfg_sel;
 static const char *cfg_help[S_N] = {
     "How loud Kollapse plays (also + and - on the player).",
@@ -3917,6 +4135,7 @@ static const char *cfg_help[S_N] = {
     "100% is the hard Amiga left/right split; lower is easier on headphones.",
     "Save a copy of unsaved edits this often (Menu > Autosave folder).",
     "Where Modland downloads go (Enter: type a folder, Enter again: keep it).",
+    "Show the song you're playing as your status in the Discord app.",
 };
 
 static void cfg_apply_player(void)
@@ -3954,6 +4173,7 @@ static int cfg_key(int k)
     case S_AUTOSAVE: { static const int v[] = { 0, 1, 2, 5, 10 }; int i = 0; while (i < 4 && v[i] < autosave_min) i++;
                        i = (i + 5 + d) % 5; autosave_min = v[i]; break; }
     case S_DL:       return 1;
+    case S_DISCORD:  discord_on = !discord_on; break;
     }
     save_settings();
     return 1;
@@ -3976,10 +4196,12 @@ static void cfg_text(int rows, int *first)
     snprintf(v[S_STEREO], sizeof v[0], "%d%%", stereo);
     if (autosave_min) snprintf(v[S_AUTOSAVE], sizeof v[0], "every %d min", autosave_min); else snprintf(v[S_AUTOSAVE], sizeof v[0], "off");
     snprintf(v[S_DL], sizeof v[0], "%s%s", dl_dir, name_edit == dl_dir ? "_" : "");
+    snprintf(v[S_DISCORD], sizeof v[0], "%s", discord_on ? "on" : "off");
     static const char *label[S_N] = { "Volume", "Shuffle", "Repeat", "Fade at loop", "Skip silence", "Subsongs",
-                                      "Theme", "Pixel scaling", "Interpolation", "Stereo width", "Autosave", "Downloads" };
-    static const int head[S_N] = { 1, 0, 0, 2, 0, 0, 3, 0, 4, 0, 5, 0 };   /* section titles before these rows */
-    static const char *sect[6] = { "", "-- playback --", "-- song endings --", "-- look --", "-- sound --", "-- files --" };
+                                      "Theme", "Pixel scaling", "Interpolation", "Stereo width", "Autosave", "Downloads",
+                                      "Discord status" };
+    static const int head[S_N] = { 1, 0, 0, 2, 0, 0, 3, 0, 4, 0, 5, 0, 6 };   /* section titles before these rows */
+    static const char *sect[7] = { "", "-- playback --", "-- song endings --", "-- look --", "-- sound --", "-- files --", "-- sharing --" };
     int sel_line = 0;
     for (int i = 0; i < S_N; i++) {
         if (head[i]) { if (i) tadd(""); tadd("%s", sect[head[i]]); }

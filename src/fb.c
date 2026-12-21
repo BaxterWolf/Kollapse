@@ -307,7 +307,7 @@ static void line(int x0, int y0, int x1, int y1, uint32_t c)
 static int pane_text(int rows_max)
 {
     int n, first;
-    const char **l = core_text(rows_max, &n, &first);
+    const char **l = core_text(rows_max, (SCREEN_W - 16) / 8, &n, &first);
     int y = PANE_Y + 4;
     for (int i = first; i < n && i - first < rows_max; i++, y += 9) {
         uint32_t c = !strncmp(l[i], "--", 2) ? C_FX : i == 0 ? C_TEXT : C_NOTE;

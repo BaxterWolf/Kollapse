@@ -7,10 +7,10 @@
 #include "savebuf.h"
 
 enum { L_FX = 1, L_VOL = 2, L_NOTES = 4, L_CUT = 8, L_CHN = 16, L_INS = 32, L_MULTI = 64, L_PAT = 128, L_ROWS = 256,
-       L_PAN = 512, L_ITINS = 1024, L_PITCH = 2048, L_SLOOP = 4096, L_GVOL = 8192, L_ENVPT = 16384, L_STEREO = 32768 };
+       L_PAN = 512, L_ITINS = 1024, L_PITCH = 2048, L_SLOOP = 4096, L_GVOL = 8192, L_ENVPT = 16384, L_STEREO = 32768, L_TEMPO = 65536 };
 static const char *lost_name[] = { "effects", "vol fx", "notes", "note cuts", "channels", "instruments", "multi-samples",
                                    "patterns", "long patterns", "channel panning", "NNA/filters", "pitch envelopes",
-                                   "sustain loops", "instrument volumes", "envelope points", "stereo samples" };
+                                   "sustain loops", "instrument volumes", "envelope points", "stereo samples", "initial tempo" };
 
 /* libxmp effect -> XM effect. libxmp's codes for XM's own effects are XM's numbers (G=0x10 ... X=0x21) */
 int xm_fx(int t, int p, int *xt, int *xp)
@@ -75,7 +75,9 @@ int xm_save(const struct xmp_module *m, const char *path, int linear, int from_x
     p16(&o, 0x0104);
     p32(&o, 276);
     p16(&o, len); p16(&o, m->rst < len ? m->rst : 0); p16(&o, nch); p16(&o, npat); p16(&o, nins);
-    p16(&o, linear ? 1 : 0); p16(&o, m->spd); p16(&o, m->bpm);
+    int spd = m->spd < 1 ? 1 : m->spd > 31 ? 31 : m->spd, bpm = m->bpm < 32 ? 32 : m->bpm > 255 ? 255 : m->bpm;   /* what FT2 allows */
+    if (spd != m->spd || bpm != m->bpm) why |= L_TEMPO;
+    p16(&o, linear ? 1 : 0); p16(&o, spd); p16(&o, bpm);
     for (int i = 0; i < 256; i++) p8(&o, i < len ? ord[i] : 0);
 
     /* patterns: packed cells (flag byte 0x80|present bits, then the present fields) */
@@ -140,10 +142,10 @@ int xm_save(const struct xmp_module *m, const char *path, int linear, int from_x
         for (int k = 0; k < nsm; k++) {                  /* sample headers */
             const struct xmp_subinstrument *su = &xi->sub[k];
             const struct xmp_sample *s = su->sid < m->smp ? &m->xxs[su->sid] : NULL;
-            int b = s && s->flg & XMP_SAMPLE_16BIT ? 2 : 1, loop = s && s->flg & XMP_SAMPLE_LOOP && s->lpe > s->lps;
+            int b = s && s->flg & XMP_SAMPLE_16BIT ? 2 : 1, ls = 0, le = 0, loop = s && smp_loop(s, &ls, &le);
             long slen = s && s->data ? (long)s->len * b : 0;
-            p32(&o, slen); p32(&o, loop ? (long)s->lps * b : 0); p32(&o, loop ? (long)(s->lpe - s->lps) * b : 0);
-            p8(&o, su->vol > 64 ? 64 : su->vol); p8(&o, su->fin);
+            p32(&o, slen); p32(&o, (long)ls * b); p32(&o, (long)(le - ls) * b);
+            p8(&o, vol64(su->vol)); p8(&o, su->fin);
             p8(&o, (loop ? (s->flg & XMP_SAMPLE_LOOP_BIDIR ? 2 : 1) : 0) | (b == 2 ? 0x10 : 0));
             p8(&o, su->pan < 0 ? 128 : su->pan > 255 ? 255 : su->pan); p8(&o, su->xpo); p8(&o, 0);
             pstr(&o, s ? s->name : "", 22);
@@ -159,6 +161,6 @@ int xm_save(const struct xmp_module *m, const char *path, int linear, int from_x
                 for (int j = 0; j < s->len; j++) { const signed char *d = (const signed char *)s->data + j * st; int v = st == 2 ? (d[0] + d[1]) / 2 : d[0]; p8(&o, v - old); old = v; }
         }
     }
-    lost_list(lost, lostn, why, lost_name, 16);
+    lost_list(lost, lostn, why, lost_name, 17);
     return out_write(&o, path);
 }

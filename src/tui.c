@@ -260,7 +260,7 @@ static void draw_pattern(void)
 static int pane_text(int y0, int rows_max)                 /* returns the first free row */
 {
     int n, first;
-    const char **l = core_text(rows_max, &n, &first);
+    const char **l = core_text(rows_max, W - 2, &n, &first);
     for (int i = first; i < n && i - first < rows_max; i++, y0++) {
         if (i == core_text_sel()) box(0, y0, W, y0 + 1, C_SEL);   /* selected line (song page) */
         str(1, y0, l[i], !strncmp(l[i], "--", 2) ? C_FX : i == 0 ? C_TEXT : C_NOTE, W - 1);
@@ -643,6 +643,10 @@ int main(int argc, char **argv)
     }
 
     if (argc > 1 && !strcmp(argv[1], "--version")) { printf("kollapse %s\n", KOLLAPSE_VERSION); return 0; }
+    if (argc > 1 && !strcmp(argv[1], "--render")) {
+        if (argc < 3) { fprintf(stderr, "kollapse --render <track or folder>...\n"); return 1; }
+        return core_render(argc - 2, argv + 2);
+    }
     if (!term_open()) return 1;
     if (argc > 1 && !strcmp(argv[1], "--probe")) {        /* what does this terminal report? */
         char da[128]; int sxok = sixel_supported();

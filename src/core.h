@@ -72,6 +72,7 @@ static const int cell_widths[4] = { 13, 9, 6, 3 };
 
 /* load settings, pick the folder, start audio. prefer_last: no arguments opens the last folder */
 void core_init(int argc, char **argv, int prefer_last);
+int  core_render(int argc, char **argv);  /* kollapse --render: modules to WAVs beside them; exit code */
 void core_update(double dt);             /* call once per frame */
 void core_stall_guard(void);             /* Windows terminal: pause the sound while frames stop (window closed) */
 int  core_key(int k);                    /* returns 1 to quit */
@@ -100,7 +101,7 @@ void  core_title(char *buf, int n);      /* window / console tab title */
 int   core_cursor(int *row, int *ch, int *off, int *len);   /* 0 when not on the editor page */
 
 /* text pages (message, sample/instrument info): `rows` visible; returns lines from *first */
-const char **core_text(int rows, int *n, int *first);
+const char **core_text(int rows, int cols, int *n, int *first);   /* cols: where the message wraps */
 int   core_text_sel(void);               /* highlighted line of the last core_text (-1 none) */
 /* sample page: min/max of column col of ncols; loop and play position as 0..1 fractions (-1 = none) */
 int   core_wave(int col, int ncols, float *lo, float *hi);  /* 0 = no sample */

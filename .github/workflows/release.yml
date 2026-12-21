@@ -103,10 +103,34 @@ jobs:
           mkdir -p out/Kollapse
           cp kollapse kollapsew README.md LICENSE out/Kollapse/
           tar -C out -czf Kollapse-Linux-x86_64.tar.gz Kollapse
+      - name: Debian package
+        run: |
+          # sudo apt install ./kollapse_<version>_amd64.deb on Debian, Ubuntu and Mint
+          mkdir -p deb/DEBIAN deb/usr/bin deb/usr/share/doc/kollapse
+          install -m755 kollapse kollapsew deb/usr/bin/
+          install -m644 LICENSE deb/usr/share/doc/kollapse/copyright
+          cat > deb/DEBIAN/control <<EOF
+          Package: kollapse
+          Version: ${{ needs.version.outputs.version }}
+          Architecture: amd64
+          Maintainer: Baxter Wolf <BaxterWolf@users.noreply.github.com>
+          Depends: libc6 (>= 2.34), libx11-6, libdbus-1-3
+          Recommends: curl
+          Section: sound
+          Priority: optional
+          Homepage: https://github.com/BaxterWolf/Kollapse
+          Description: tracker module player and editor for the terminal
+           Plays MOD, XM, S3M, IT and 35 more module formats with live scopes
+           and a pattern editor, and searches Modland from inside the app.
+           kollapsew opens the same interface in a window.
+          EOF
+          dpkg-deb --root-owner-group --build deb kollapse_${{ needs.version.outputs.version }}_amd64.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
-          path: Kollapse-Linux-x86_64.tar.gz
+          path: |
+            Kollapse-Linux-x86_64.tar.gz
+            kollapse_*_amd64.deb
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -123,13 +147,14 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: |
-          sha256sum Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz | tee SHA256SUMS
+          sha256sum Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz kollapse_*_amd64.deb | tee SHA256SUMS
           { echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             Kollapse-Windows.zip
             Kollapse-Linux-x86_64.tar.gz
+            kollapse_*_amd64.deb
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,4 +173,4 @@ jobs:
             echo "gh attestation verify Kollapse-Linux-x86_64.tar.gz --repo $GITHUB_REPOSITORY"
             echo '```'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Kollapse ${{ needs.version.outputs.version }}" --generate-notes --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" Kollapse-Windows.zip Kollapse-Linux-x86_64.tar.gz kollapse_*_amd64.deb SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "Kollapse ${{ needs.version.outputs.version }}" --generate-notes --notes-file notes.md

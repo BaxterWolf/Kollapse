@@ -133,7 +133,7 @@ static raw_t **unpack(const unsigned char *b, size_t n, size_t tab, int npat, in
     for (int p = 0; raw && p < npat; p++) {
         size_t off = rd32(b + tab + 4 * p), pos = off + 8, end;
         rows[p] = 64;
-        if (!off || off + 8 > n) { raw[p] = calloc(64 * 64, sizeof **raw); continue; }
+        if (!off || !fits(off, 8, n)) { raw[p] = calloc(64 * 64, sizeof **raw); continue; }
         rows[p] = rd16(b + off + 2);
         if (rows[p] < 1 || rows[p] > 1024) rows[p] = 64;
         raw[p] = calloc((size_t)rows[p] * 64, sizeof **raw);
@@ -171,7 +171,7 @@ int it_save(const struct xmp_module *m, const char *path, const unsigned char *o
     if (m->chn > 64) why |= L_CHN;
     if (m->ins > 255) why |= L_INS;
     if (m->smp > 255) why |= L_SMP;
-    ref_t ref; ref_open(&ref, orig, on);
+    ref_t ref; ref_open(&ref, orig, on, "Impulse Tracker");
     const struct xmp_module *rm = ref.m;
     const unsigned char *head = rm && on >= 192 ? orig : NULL;
     int o_ord = head ? rd16(orig + 32) : 0, o_ins = head ? rd16(orig + 34) : 0, o_smp = head ? rd16(orig + 36) : 0, o_pat = head ? rd16(orig + 38) : 0;
@@ -212,7 +212,7 @@ int it_save(const struct xmp_module *m, const char *path, const unsigned char *o
     if (head && same_chn(m, rm)) put(&o, orig + 64, 128);   /* channel pans and volumes as they were */
     else for (int c = 0; c < 128; c++) {
         const struct xmp_channel *x = &m->xxc[c & 63];
-        if (c >= 64) { p8(&o, it ? (x->vol > 64 ? 64 : x->vol) : 64); continue; }
+        if (c >= 64) { p8(&o, it ? vol64(x->vol) : 64); continue; }
         int v = x->flg & XMP_CHANNEL_SURROUND ? 100 : (x->pan + 2) >> 2 > 64 ? 64 : (x->pan + 2) >> 2;
         p8(&o, c < nch ? v | (x->flg & XMP_CHANNEL_MUTE ? 0x80 : 0) : 0x80 | 32);
     }
@@ -232,7 +232,7 @@ int it_save(const struct xmp_module *m, const char *path, const unsigned char *o
         const struct xmp_subinstrument *s0 = xi->nsm > 0 ? &xi->sub[0] : NULL;
         set32(&o, pp_ins + 4 * i, (long)o.n);
         size_t at = head && rd16(orig + 42) >= 0x200 && i < o_ins ? rd32(orig + o_tab + 4 * i) : 0;
-        if (at && at + 554 <= on && same_ins(m, rm, i)) { put(&o, orig + at, 554); continue; }   /* untouched: as it was */
+        if (at && fits(at, 554, on) && same_ins(m, rm, i)) { put(&o, orig + at, 554); continue; }   /* untouched: as it was */
         put(&o, "IMPI", 4); pstr(&o, "", 12); p8(&o, 0);
         p8(&o, s0 ? s0->nna : 0); p8(&o, s0 ? s0->dct : 0);
         p8(&o, s0 ? (s0->dca == 2 ? 1 : s0->dca == 3 ? 2 : 0) : 0);
@@ -261,19 +261,19 @@ int it_save(const struct xmp_module *m, const char *path, const unsigned char *o
         const struct xmp_subinstrument *su = NULL;
         for (int a = 0; a < m->ins && !su; a++)          /* volume, pitch, vibrato live on whatever plays it */
             for (int b = 0; b < m->xxi[a].nsm; b++) if (m->xxi[a].sub[b].sid == i) { su = &m->xxi[a].sub[b]; break; }
-        int has = s->data && s->len > 1, loop = has && s->flg & XMP_SAMPLE_LOOP && s->lpe > s->lps;   /* IT readers skip 0-1 frame samples */
+        int has = s->data && s->len > 1, ls = 0, le = 0, loop = has && smp_loop(s, &ls, &le);   /* IT readers skip 0-1 frame samples */
         if (s->flg & XMP_SAMPLE_SLOOP) why |= L_SLOOP;
         int pan = su && su->pan >= 0 ? 0x80 | (su->pan / 4 > 64 ? 64 : su->pan / 4) : 0;   /* per sample: overrides the instrument's */
         int vir = su ? 255 - su->vsw * 2 : 0;
         set32(&o, pp_smp + 4 * i, (long)o.n);
         smp_at[i] = o.n;
         size_t at = head && i < o_smp ? rd32(orig + o_tab + 4 * o_ins + 4 * i) : 0;
-        if (at && at + 80 <= on && same_smp(m, rm, i)) {  /* untouched: the original header */
+        if (at && fits(at, 80, on) && same_smp(m, rm, i) && rd32(orig + at + 48) == (unsigned long)(has ? s->len : 0)) {   /* untouched: the original header, if its length is what gets written */
             const struct xmp_subinstrument *rs = sub_of(rm, i);
             unsigned char h[80]; memcpy(h, orig + at, 80);
             if (su && rs) {                               /* with what was edited on the sample page */
-                if (su->vol != rs->vol) h[19] = su->vol > 64 ? 64 : su->vol;
-                if (su->gvl != rs->gvl) h[17] = su->gvl > 64 ? 64 : su->gvl;
+                if (su->vol != rs->vol) h[19] = vol64(su->vol);
+                if (su->gvl != rs->gvl) h[17] = vol64(su->gvl);
                 if (su->pan != rs->pan) h[47] = (unsigned char)pan;
                 if (su->xpo != rs->xpo || su->fin != rs->fin) { long c5 = c2spd_of(su->xpo * 128 + su->fin, 9999999); h[60] = c5; h[61] = c5 >> 8; h[62] = c5 >> 16; h[63] = c5 >> 24; }
                 if (su->vra != rs->vra || su->vde != rs->vde || su->vsw != rs->vsw || su->vwf != rs->vwf) {
@@ -285,13 +285,13 @@ int it_save(const struct xmp_module *m, const char *path, const unsigned char *o
             continue;
         }
         put(&o, "IMPS", 4); pstr(&o, "", 12); p8(&o, 0);
-        p8(&o, it && su ? (su->gvl > 64 ? 64 : su->gvl) : 64);
+        p8(&o, it && su ? vol64(su->gvl) : 64);
         p8(&o, (has ? 1 : 0) | (s->flg & XMP_SAMPLE_16BIT ? 2 : 0) | (s->flg & XMP_SAMPLE_STEREO ? 4 : 0) |
                (loop ? 0x10 : 0) | (loop && s->flg & XMP_SAMPLE_LOOP_BIDIR ? 0x40 : 0));
-        p8(&o, su ? (su->vol > 64 ? 64 : su->vol) : 64);
+        p8(&o, su ? vol64(su->vol) : 64);
         pstr(&o, smode && i < m->ins ? m->xxi[i].name : s->name, 26);
         p8(&o, 1); p8(&o, pan);                           /* signed data */
-        p32(&o, has ? s->len : 0); p32(&o, loop ? s->lps : 0); p32(&o, loop ? s->lpe : 0);
+        p32(&o, has ? s->len : 0); p32(&o, ls); p32(&o, le);
         p32(&o, su ? c2spd_of(su->xpo * 128 + su->fin, 9999999) : 8363);
         p32(&o, 0); p32(&o, 0); p32(&o, 0);              /* sustain loop, data pointer */
         p8(&o, su ? su->vra : 0); p8(&o, su ? (su->vde >> 1 > 64 ? 64 : su->vde >> 1) : 0);

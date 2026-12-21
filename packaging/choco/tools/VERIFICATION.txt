@@ -1,0 +1,6 @@
+VERIFICATION
+The package downloads Kollapse-Windows.zip from the project's GitHub release:
+https://github.com/BaxterWolf/Kollapse/releases
+Its SHA-256 is in chocolateyinstall.ps1 and in the release's SHA256SUMS file.
+The release is built by GitHub Actions from the tagged source; check with:
+gh attestation verify Kollapse-Windows.zip --repo BaxterWolf/Kollapse

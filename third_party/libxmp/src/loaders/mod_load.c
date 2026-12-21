@@ -169,6 +169,16 @@ static int mod_test(HIO_HANDLE * f, char *t, const int start)
 		return -1;
 	}
 
+	/* Kollapse: an IT or S3M with a MOD-like tag at 1080 is still an IT or S3M */
+	{
+		uint8 id[48];
+		hio_seek(f, start, SEEK_SET);
+		if (hio_read(id, 1, 48, f) == 48 &&
+		    (!memcmp(id, "IMPM", 4) || !memcmp(id + 44, "SCRM", 4))) {
+			return -1;
+		}
+	}
+
 	if (!strncmp(buf + 2, "CH", 2) &&
 	    isdigit((unsigned char)buf[0]) && isdigit((unsigned char)buf[1])) {
 		i = (buf[0] - '0') * 10 + buf[1] - '0';

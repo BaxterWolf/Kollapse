@@ -75,10 +75,11 @@ int s3m_save(const struct xmp_module *m, const char *path, const unsigned char *
 {
     int nch = m->chn > 32 ? 32 : m->chn, npat = m->pat - (src == 1 && m->pat > 1), nins = m->ins > 99 ? 99 : m->ins, why = 0;
     if (npat > 255) npat = 255;
+    if (npat < 1) npat = 1;                               /* libxmp won't read an S3M without one: write it empty */
     if (m->chn > 32) why |= L_CHN;
     if (m->ins > 99) why |= L_INS;
     int xm = src != 2, toobig = 0;                                    /* XM/MOD-style codes: E/F >= E0 are plain slides */
-    ref_t ref; ref_open(&ref, orig, on);
+    ref_t ref; ref_open(&ref, orig, on, "Scream Tracker 3");
     const struct xmp_module *rm = ref.m;
     const unsigned char *head = rm && on >= 96 ? orig : NULL;
     int o_ord = head ? rd16(orig + 32) : 0, o_ins = head ? rd16(orig + 34) : 0, o_pat = head ? rd16(orig + 36) : 0;
@@ -101,22 +102,22 @@ int s3m_save(const struct xmp_module *m, const char *path, const unsigned char *
         }
     }
 
-    unsigned char ord[256]; int len = 0;
-    for (int i = 0; i < m->len && len < 254; i++)        /* +++ skip markers and --- subsong ends stay */
-        if (m->xxo[i] < npat || m->xxo[i] >= 0xfe) ord[len++] = m->xxo[i];
-    if (!len) ord[len++] = 0;
+    unsigned char ord[256]; int len = 0, real = 0;
+    for (int i = 0; i < m->len && len < 252; i++)        /* +++ skip markers and --- subsong ends stay */
+        if (m->xxo[i] < npat || m->xxo[i] >= 0xfe) real |= (ord[len++] = m->xxo[i]) < 0xfe;
+    if (!real) ord[len++] = 0;                            /* libxmp counts patterns from the orders; 255 at most */
     if (ord[len - 1] != 0xff) ord[len++] = 0xff;
     if (len & 1) ord[len++] = 0xff;                       /* ST3 keeps the order count even */
     if (keep_ord) { memcpy(ord, orig + 96, o_ord); len = o_ord; }
 
     out_t o = { 0 };
-    pstr(&o, m->name, 28); p8(&o, 0x1a); p8(&o, 0x10); p16(&o, 0);
+    pname(&o, m->name, 28); p8(&o, 0x1a); p8(&o, 0x10); p16(&o, 0);
     p16(&o, len); p16(&o, nins); p16(&o, npat);
     p16(&o, head ? head[38] | head[39] << 8 : 0);         /* flags */
     p16(&o, head ? head[40] | head[41] << 8 : 0x1320);    /* tracker: ST3.20 unless it already was an S3M */
     p16(&o, 2);                                           /* unsigned samples */
     put(&o, "SCRM", 4);
-    p8(&o, head ? head[48] : (m->gvl > 64 ? 64 : m->gvl));
+    p8(&o, head ? head[48] : vol64(m->gvl));
     p8(&o, m->spd); p8(&o, m->bpm);
     p8(&o, head ? head[51] : (mono ? 0 : 0x80) | (mix < 0 ? 48 : mix < 16 ? 16 : mix > 127 ? 127 : mix));   /* stereo bit, mix volume */
     p8(&o, head ? head[52] : 16);
@@ -145,20 +146,20 @@ int s3m_save(const struct xmp_module *m, const char *path, const unsigned char *
         if (xi->nsm > 1) why |= L_MULTI;
         if ((xi->aei.flg | xi->pei.flg | xi->fei.flg) & XMP_ENVELOPE_ON) why |= L_ENV;
         const struct xmp_sample *s = smp[i];
-        int loop = s && s->flg & XMP_SAMPLE_LOOP && s->lpe > s->lps;
+        int ls = 0, le = 0, loop = s && smp_loop(s, &ls, &le);
         if (loop && s->flg & XMP_SAMPLE_LOOP_BIDIR) why |= L_BIDI;
         align16(&o);
         set16(&o, pp_ins + 2 * i, (int)(o.n >> 4));
         ins_at[i] = o.n;
         size_t src_at = head && i < o_ins ? (size_t)rd16(orig + o_tab + 2 * i) * 16 : 0;
-        if (src_at && src_at + 80 <= on && same_ins(m, rm, i)) {   /* untouched: the original header (exact C4 speed) */
+        if (src_at && src_at + 80 <= on && same_ins(m, rm, i) && rd32(orig + src_at + 16) == (unsigned long)(s ? s->len : 0)) {   /* untouched: the original header (exact C4 speed) */
             put(&o, orig + src_at, 80);
             if (!o.bad) { o.b[ins_at[i] + 13] = o.b[ins_at[i] + 14] = o.b[ins_at[i] + 15] = 0; o.b[ins_at[i] + 30] = 0; }
             continue;
         }
         p8(&o, 1); pstr(&o, "", 12); p8(&o, 0); p16(&o, 0);
-        p32(&o, s ? s->len : 0); p32(&o, loop ? s->lps : 0); p32(&o, loop ? s->lpe : 0);
-        p8(&o, sub[i] ? (sub[i]->vol > 64 ? 64 : sub[i]->vol) : 0); p8(&o, 0); p8(&o, 0);
+        p32(&o, s ? s->len : 0); p32(&o, ls); p32(&o, le);
+        p8(&o, sub[i] ? vol64(sub[i]->vol) : 0); p8(&o, 0); p8(&o, 0);
         p8(&o, (loop ? 1 : 0) | (s && s->flg & XMP_SAMPLE_STEREO ? 2 : 0) | (s && s->flg & XMP_SAMPLE_16BIT ? 4 : 0));
         p32(&o, sub[i] ? c2spd_of(sub[i]->xpo * 128 + sub[i]->fin, 65535) : 8363);
         for (int k2 = 0; k2 < 12; k2++) p8(&o, 0);
@@ -168,9 +169,9 @@ int s3m_save(const struct xmp_module *m, const char *path, const unsigned char *
     /* patterns: 64 rows, packed; a shorter pattern gets a C00 on its last row */
     cell_t row[32];
     for (int p = 0; p < npat; p++) {
-        const struct xmp_pattern *xp = m->xxp[p];
-        int rows = xp->rows > 64 ? 64 : xp->rows;
-        if (xp->rows > 64) why |= L_ROWS;
+        const struct xmp_pattern *xp = p < m->pat ? m->xxp[p] : NULL;
+        int rows = !xp ? 0 : xp->rows > 64 ? 64 : xp->rows;
+        if (xp && xp->rows > 64) why |= L_ROWS;
         align16(&o);
         if (o.n >> 4 > 0xffff) toobig = 1;                /* parapointers are 16-bit paragraphs: 1 MB */
         set16(&o, pp_pat + 2 * p, (int)(o.n >> 4));

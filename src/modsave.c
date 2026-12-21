@@ -72,7 +72,7 @@ int mod_save(const struct xmp_module *m, const char *path, const unsigned char *
     int nch = m->chn > 32 ? 32 : m->chn < 1 ? 1 : m->chn, npat = m->pat - (src == 1 && m->pat > 1), why = 0, xm = src != 2;
     if (m->chn > 32) why |= L_CHN;
     if (m->ins > 31) why |= L_INS;
-    ref_t ref; ref_open(&ref, orig, on);
+    ref_t ref; ref_open(&ref, orig, on, "Amiga Protracker/Compatible");
     const struct xmp_module *rm = ref.m;
     int keep_ord = rm && same_ord(m, rm) && ref.n >= 1084;
     if (m->rst > 0 && !keep_ord) why |= L_RST;
@@ -106,7 +106,7 @@ int mod_save(const struct xmp_module *m, const char *path, const unsigned char *
             int f = (int)floor((c - shift[i] * 128) / 16.0 + 0.5);
             ftn[i] = f > 7 ? 7 : f;
         }
-        vol[i] = su->vol > 64 ? 64 : su->vol;
+        vol[i] = vol64(su->vol);
         if (s->flg & (XMP_SAMPLE_16BIT | XMP_SAMPLE_STEREO)) why |= L_DEPTH;
         words[i] = (s->len + 1) / 2;
         if (words[i] > 65535) { words[i] = 65535; why |= L_LONG; }
@@ -114,17 +114,23 @@ int mod_save(const struct xmp_module *m, const char *path, const unsigned char *
     }
 
     out_t o = { 0 };
-    pstr(&o, m->name, 20);
+    pname(&o, m->name, 20);
     for (int i = 0; i < 31; i++) {
-        if (rm && i < m->ins && same_ins(m, rm, i) && ref.n >= 20 + 30 * 31) { put(&o, ref.b + 20 + i * 30, 30); continue; }   /* untouched: as it was */
+        const unsigned char *oh = rm && ref.n >= 20 + 30 * 31 ? ref.b + 20 + i * 30 : NULL;   /* untouched: as it was, */
+        if (oh && i < m->ins && same_ins(m, rm, i) && (oh[22] << 8 | oh[23]) == words[i]) { put(&o, oh, 30); continue; }   /* unless libxmp cut the sample short */
         const struct xmp_sample *s = smp[i];
-        int loop = s && s->flg & XMP_SAMPLE_LOOP && s->lpe > s->lps, ls = loop ? s->lps / 2 : 0, ll = loop ? (s->lpe - s->lps) / 2 : 1;
-        if (loop && ls + ll > words[i]) ll = words[i] - ls;
+        int a = 0, b = 0; if (s) smp_loop(s, &a, &b);
+        int ls = a / 2, ll = (b - a) / 2;
+        if (ls + ll > words[i]) ll = words[i] - ls;
+        if (ll < 1) ls = 0, ll = 1;                       /* ProTracker: length 1 = no loop */
         pstr(&o, i < m->ins ? m->xxi[i].name : "", 22);
         b16(&o, words[i]); p8(&o, ftn[i] & 15); p8(&o, vol[i]);
-        b16(&o, ls); b16(&o, ll < 1 ? 1 : ll);            /* ProTracker: length 1 = no loop */
+        b16(&o, ls); b16(&o, ll);
     }
-    if (keep_ord) put(&o, ref.b + 950, 130);              /* length, restart byte and orders as they were */
+    if (keep_ord) {                                       /* length, restart byte and orders as they were; */
+        put(&o, ref.b + 950, 130);                        /* libxmp counts patterns from all 128 order bytes */
+        for (int i = 0; i < 128 && ref.b[952 + i] <= 0x7f; i++) if (ref.b[952 + i] > maxp) maxp = ref.b[952 + i];
+    }
     else {
         p8(&o, len); p8(&o, 0x7f);                        /* 0x7f: no restart, read as ProTracker */
         for (int i = 0; i < 128; i++) p8(&o, i < len ? ord[i] : 0);
@@ -148,7 +154,7 @@ int mod_save(const struct xmp_module *m, const char *path, const unsigned char *
             for (int c = 0; c < nch; c++) {
                 cell_t *k = &row[c];
                 k->period = k->ins = k->off = 0; k->E = -1; k->q = 0; k->raw = NULL;
-                if (!xp || r >= rows) continue;
+                if (!xp || r >= rows || c >= m->chn) continue;   /* a 0-channel song still gets one */
                 const struct xmp_event *e = &m->xxt[xp->index[c]]->event[r];
                 const unsigned char *oc = ocell(&ref, p, r, c);
                 if (oc && same_ev(e, ref_ev(rm, p, r, c))) {     /* unchanged: the original bytes (exact period, 8xx) */
