@@ -125,7 +125,13 @@ The Discord status setting turns it off.
 
 ## Install
 
-Windows: download `Kollapse-Windows.zip` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
+Windows, with [Chocolatey](https://community.chocolatey.org/packages/kollapse):
+
+```powershell
+choco install kollapse
+```
+
+Or by hand: download `Kollapse-Windows.zip` from the [latest release](https://github.com/BaxterWolf/Kollapse/releases/latest)
 (or build from source, see below), unzip it, and run in the folder containing the `.exe` files:
 
 ```powershell
