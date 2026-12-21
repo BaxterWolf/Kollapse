@@ -1,5 +1,5 @@
 PackageIdentifier: BaxterWolf.Kollapse
-PackageVersion: 1.2.1
+PackageVersion: 1.3.0
 PackageLocale: en-US
 Publisher: Baxter Wolf
 PublisherUrl: https://github.com/BaxterWolf
@@ -19,6 +19,6 @@ Tags:
 - mod
 - s3m
 - it
-ReleaseNotesUrl: https://github.com/BaxterWolf/Kollapse/releases/tag/v1.2.1
+ReleaseNotesUrl: https://github.com/BaxterWolf/Kollapse/releases/tag/v1.3.0
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0
