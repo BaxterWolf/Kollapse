@@ -1,0 +1,98 @@
+name: Packages
+
+# after each release: submit it to Chocolatey and winget
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version
+        required: true
+      publish:
+        description: Submit
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version || github.event.workflow_run.head_branch }}
+  PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  choco:
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${VERSION#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version $VERSION"; exit 1; }
+          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern Kollapse-Windows.zip
+          sha=$(sha256sum Kollapse-Windows.zip | cut -c1-64)
+          cd packaging/choco
+          sed -i "s|<version>[^<]*<|<version>$v<|; s|/releases/tag/v[^<]*<|/releases/tag/v$v<|" kollapse.nuspec
+          sed -i "s|/download/v[^/]*/|/download/v$v/|; s|-Checksum64 '[^']*'|-Checksum64 '$sha'|" tools/chocolateyinstall.ps1
+          cat kollapse.nuspec tools/chocolateyinstall.ps1
+          choco pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: choco
+          path: packaging/choco/*.nupkg
+      - name: Submit
+        if: env.PUBLISH == 'true'
+        env:
+          KEY: ${{ secrets.CHOCO_API_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::the CHOCO_API_KEY secret is missing"; exit 1; }
+          choco push packaging/choco/*.nupkg --source https://push.chocolatey.org/ --api-key "$KEY"
+
+  winget:
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: windows-latest
+    steps:
+      - name: Check winget has Kollapse
+        id: listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # wingetcreate can only update a package that's already in
+          if out=$(gh api repos/microsoft/winget-pkgs/contents/manifests/b/BaxterWolf/Kollapse 2>&1); then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$out" == *"HTTP 404"* ]]; then
+            echo "::warning::Kollapse isn't in winget yet, skipped"
+          else
+            echo "::error::$out"; exit 1
+          fi
+      - name: Update
+        if: steps.listed.outputs.yes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          v="${VERSION#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version $VERSION"; exit 1; }
+          [ -n "$WINGET_CREATE_GITHUB_TOKEN" ] || { echo "::error::the WINGET_TOKEN secret is missing"; exit 1; }
+          gh release download v1.28.1.0 --repo microsoft/winget-create --pattern wingetcreate.exe
+          echo "63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413  wingetcreate.exe" | sha256sum -c
+          submit=(); [ "$PUBLISH" = true ] && submit=(--submit --no-open)
+          url="https://github.com/$GITHUB_REPOSITORY/releases"
+          ./wingetcreate.exe update BaxterWolf.Kollapse --version "$v" --urls "$url/download/v$v/Kollapse-Windows.zip|x64" \
+            --release-notes-url "$url/tag/v$v" --out manifests "${submit[@]}"
+          find manifests -name '*.yaml' -exec cat {} +
