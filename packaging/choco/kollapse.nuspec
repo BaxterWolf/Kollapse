@@ -10,6 +10,7 @@
     <projectSourceUrl>https://github.com/BaxterWolf/Kollapse</projectSourceUrl>
     <packageSourceUrl>https://github.com/BaxterWolf/Kollapse/tree/main/packaging/choco</packageSourceUrl>
     <bugTrackerUrl>https://github.com/BaxterWolf/Kollapse/issues</bugTrackerUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/BaxterWolf/Kollapse@main/.github/assets/icon.png</iconUrl>
     <licenseUrl>https://github.com/BaxterWolf/Kollapse/blob/main/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <releaseNotes>https://github.com/BaxterWolf/Kollapse/releases/tag/v1.3.0</releaseNotes>
